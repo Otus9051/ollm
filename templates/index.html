@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Literary Lyric Translator & Breakdown Studio</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<div class="app-container">
+
+  <!-- TOP BAR -->
+  <nav class="top-bar">
+    <a href="/" class="app-logo">
+      <span class="app-logo-icon">❦</span>
+      <span>Gemini Lyric Gloss</span>
+    </a>
+    <div class="top-actions">
+      <button class="btn-icon" id="btnPasteClipboard" title="Paste from clipboard">
+        <span>📋</span>
+        <span>Paste</span>
+      </button>
+      <button class="btn-icon" id="btnClearForm" title="Clear lyrics workbench">
+        <span>🗑️</span>
+        <span>Clear</span>
+      </button>
+      <button class="btn-icon" id="btnHistory" title="Saved songs">
+        <span>📜</span>
+        <span>History</span>
+      </button>
+      <button class="btn-icon theme-toggle-btn" id="btnThemeToggle" title="Toggle Manuscript / Parchment">
+        <span id="themeIcon">🕯️</span>
+        <span id="themeLabel">Parchment</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- HEADER -->
+  <header class="app-header">
+    <h1 id="mainTitleHeading">Lyric Translation & Breakdown Studio</h1>
+    <div class="sub" id="mainSubHeading">
+      <span>Scholarly interlinear glosses // <strong id="sourceLangTag">Russian</strong> → romanized → word-for-word → natural</span>
+      <span class="token-live-counter" id="liveTotalTokensBadge" title="Estimated live prompt + completion tokens">
+        🪙 Total Tokens: <strong id="headerTokenCount">0</strong>
+      </span>
+    </div>
+  </header>
+
+  <!-- WORKBENCH / INPUT CARD -->
+  <section class="studio-card" id="studioCard">
+
+    <!-- Metadata Grid -->
+    <div class="meta-grid">
+      <div class="field-group">
+        <label for="songTitleInput">Song Title (Optional)</label>
+        <input type="text" id="songTitleInput" class="field-input" placeholder="e.g. Здравствуй" value="Здравствуй">
+      </div>
+      <div class="field-group">
+        <label for="artistInput">Artist (Optional)</label>
+        <input type="text" id="artistInput" class="field-input" placeholder="e.g. RSAC / Elya" value="">
+      </div>
+      <div class="field-group">
+        <label for="languageSelect">Language</label>
+        <select id="languageSelect" class="field-select">
+          <option value="Russian" selected>Russian (Русский)</option>
+          <option value="Ukrainian">Ukrainian (Українська)</option>
+          <option value="Japanese">Japanese (日本語)</option>
+          <option value="Turkish">Turkish (Türkçe)</option>
+          <option value="Spanish">Spanish (Español)</option>
+          <option value="French">French (Français)</option>
+          <option value="German">German (Deutsch)</option>
+          <option value="Italian">Italian (Italiano)</option>
+          <option value="Korean">Korean (한국어)</option>
+          <option value="Chinese">Chinese (中文)</option>
+          <option value="Polish">Polish (Polski)</option>
+          <option value="Portuguese">Portuguese (Português)</option>
+          <option value="Swedish">Swedish (Svenska)</option>
+          <option value="Arabic">Arabic (العربية)</option>
+          <option value="Other">Other / Any Language</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Lyrics Textarea -->
+    <div class="field-group">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+        <label for="lyricsInput">Lyrics (with section headers e.g. [Verse 1], [Chorus])</label>
+        <div style="display:flex; align-items:center; gap:0.6rem;">
+          <label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; color:var(--muted);" title="Toggle collapsing consecutive identical lines into (xN)">
+            <input type="checkbox" id="chkRepeatCompression" checked style="cursor:pointer; accent-color: var(--accent-gold);">
+            <span>Collapse Repeats (xN)</span>
+          </label>
+          <span id="compressionBadge" class="token-saving-badge" title="Automatically collapses consecutive repeated lines into (xN) to reduce token usage">
+            ⚡ Repeat Compression: Active
+          </span>
+        </div>
+      </div>
+      <textarea id="lyricsInput" class="field-textarea" placeholder="Paste your lyrics here with section tags..."></textarea>
+    </div>
+
+    <!-- Section Tag Helpers -->
+    <div class="tag-helper-strip" id="tagHelperStrip">
+      <span class="tag-helper-label">Insert Section:</span>
+      <!-- Dynamically filled based on selected language -->
+      <button class="tag-btn" data-tag="[Интро]">[Интро]</button>
+      <button class="tag-btn" data-tag="[Куплет 1]">[Куплет 1]</button>
+      <button class="tag-btn" data-tag="[Припев]">[Припев]</button>
+      <button class="tag-btn" data-tag="[Куплет 2]">[Куплет 2]</button>
+      <button class="tag-btn" data-tag="[Предприпев]">[Предприпев]</button>
+      <button class="tag-btn" data-tag="[Бридж]">[Бридж]</button>
+      <button class="tag-btn" data-tag="[Аутро]">[Аутро]</button>
+    </div>
+
+    <!-- Cultural Context & Research Grounding Strip -->
+    <div class="grounding-control-strip">
+      <div class="grounding-group">
+        <label class="grounding-toggle master" title="Master toggle: Enable or disable in-depth cultural, historical, and sociopolitical context">
+          <input type="checkbox" id="chkCulturalContext" checked>
+          <span>🏛️ Cultural Context</span>
+        </label>
+        <span class="grounding-divider">|</span>
+        <label class="grounding-toggle" id="lblWikiGrounding" title="Search multilingual Wikipedia with music ontology disambiguation">
+          <input type="checkbox" id="chkWikipediaGrounding" checked>
+          <span>📖 Wikipedia</span>
+        </label>
+        <label class="grounding-toggle" id="lblDdgGrounding" title="Search DuckDuckGo for indie song background, reviews, and forums">
+          <input type="checkbox" id="chkDdgGrounding" checked>
+          <span>🦆 DuckDuckGo</span>
+        </label>
+      </div>
+      <div id="groundingStatusBadge" class="grounding-badge" title="Active Research Strategy">
+        ⚡ Multi-Source Cross-Validation
+      </div>
+    </div>
+
+    <!-- Action Bar -->
+    <div class="action-bar">
+      <div style="display:flex; gap:0.8rem; align-items:center; flex-wrap:wrap;">
+        <div class="model-badge">
+          <span class="status-dot"></span>
+          <label for="modelSelect" style="display:none;">Model</label>
+          <select id="modelSelect" class="field-select" style="padding: 0.3rem 0.6rem; font-size: 0.8rem;">
+            <optgroup label="Google Gemini">
+              <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash Lite (Fast & Efficient)</option>
+              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
+              <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
+              <option value="gemini-3-flash-preview">Gemini 3 Flash Preview</option>
+            </optgroup>
+            <optgroup label="Groq (Ultra-Fast)">
+              <option value="llama-3.3-70b-versatile">Llama 3.3 70B (Groq)</option>
+              <option value="llama-3.1-8b-instant">Llama 3.1 8B Instant (Groq)</option>
+            </optgroup>
+            <optgroup label="OpenRouter Free Models">
+              <option value="nvidia/nemotron-3-super-120b-a12b:free">NVIDIA Nemotron 3 Super (Free)</option>
+              <option value="meta-llama/llama-3.3-70b-instruct:free">Llama 3.3 70B Instruct (Free)</option>
+              <option value="deepseek/deepseek-r1:free">DeepSeek R1 Reasoning (Free)</option>
+              <option value="google/gemini-2.0-flash-exp:free">Gemini 2.0 Flash Exp (Free)</option>
+            </optgroup>
+            <optgroup label="Local & Self-Hosted">
+              <option value="ollama_local">🦙 Ollama Local (http://localhost:11434/v1)</option>
+              <option value="lmstudio_local">🏛️ LM Studio (http://localhost:1234/v1)</option>
+            </optgroup>
+            <optgroup label="Custom Provider">
+              <option value="custom_endpoint">⚙️ Custom Endpoint / Provider...</option>
+              <option value="custom">🔤 Custom Model Name Only...</option>
+            </optgroup>
+          </select>
+          <input type="text" id="customModelInput" placeholder="e.g. anthropic/claude-3.5-sonnet" style="display:none; padding:0.25rem 0.5rem; font-size:0.78rem; font-family:var(--font-mono); background:var(--bg); border:1px solid var(--border-focus); border-radius:4px; color:var(--accent-warm); width:190px;">
+          <button type="button" id="btnOpenCustomProviderModal" class="btn-icon" style="padding:0.2rem 0.5rem; font-size:0.78rem;" title="Configure Custom Provider (Ollama, LM Studio, OpenAI-compatible)">⚙️ Config</button>
+        </div>
+
+        <div class="model-badge" title="Neural Studio Voice">
+          <span style="font-size:0.8rem;">🎙️</span>
+          <select id="voiceSelect" class="field-select" style="padding: 0.3rem 0.6rem; font-size: 0.8rem;">
+            <option value="ru-RU-SvetlanaNeural" selected>Svetlana (Neural RU)</option>
+            <option value="ru-RU-DmitryNeural">Dmitry (Neural RU)</option>
+            <option value="tr-TR-EmelNeural">Emel (Neural TR)</option>
+            <option value="tr-TR-AhmetNeural">Ahmet (Neural TR)</option>
+            <option value="ja-JP-NanamiNeural">Nanami (Neural JA)</option>
+            <option value="es-ES-ElviraNeural">Elvira (Neural ES)</option>
+            <option value="fr-FR-DeniseNeural">Denise (Neural FR)</option>
+            <option value="de-DE-KatjaNeural">Katja (Neural DE)</option>
+            <option value="it-IT-ElsaNeural">Elsa (Neural IT)</option>
+            <option value="ko-KR-SunHiNeural">Sun-Hi (Neural KO)</option>
+            <option value="zh-CN-XiaoxiaoNeural">Xiaoxiao (Neural ZH)</option>
+            <option value="sv-SE-SofieNeural">Sofie (Neural SV)</option>
+            <option value="pl-PL-ZofiaNeural">Zofia (Neural PL)</option>
+            <option value="ar-SA-ZariyahNeural">Zariyah (Neural AR)</option>
+            <option value="uk-UA-PolinaNeural">Polina (Neural UK)</option>
+            <option value="en-US-JennyNeural">Jenny (Neural EN)</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:0.6rem; align-items:center;">
+        <button id="btnCancel" class="btn-cancel" style="display:none;" title="Cancel ongoing request">
+          <span>✖</span>
+          <span>Cancel</span>
+        </button>
+        <button id="btnTranslate" class="btn-primary">
+          <span>🖋️</span>
+          <span id="btnTranslateText">Translate & Annotate</span>
+        </button>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- ERROR ALERT CARD -->
+  <div id="errorAlertCard" class="error-alert-card" style="display:none;">
+    <div class="error-alert-header">
+      <div style="display:flex; align-items:center; gap:0.5rem;">
+        <span class="error-alert-icon">⚠️</span>
+        <strong class="error-alert-title">Model Execution Error</strong>
+      </div>
+      <button class="error-alert-close" id="btnDismissError" title="Dismiss">&times;</button>
+    </div>
+    <div class="error-alert-body" id="errorAlertMessage"></div>
+    <div class="error-alert-actions">
+      <button class="btn-primary" id="btnRetryWithGemini" style="padding:0.4rem 0.85rem; font-size:0.82rem;">
+        <span>🔄 Retry with Gemini 3.5 Flash Lite</span>
+      </button>
+      <button class="btn-icon" id="btnDismissError2">
+        <span>Dismiss</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- LIVE STREAMING / ANIMATED DRAFTING CARD -->
+  <div class="loading-card" id="loadingCard">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
+      <div style="display:flex; align-items:center; gap:0.6rem;">
+        <span class="quill-loader" style="font-size:1.5rem; margin-bottom:0;">🪶</span>
+        <div style="text-align:left;">
+          <div class="loading-text" id="loadingStatusText" style="font-size:1.05rem; margin-bottom:2px;">Consulting AI Model...</div>
+          <div class="loading-sub" id="loadingSubText" style="font-size:0.8rem;">Live streaming translation tokens</div>
+        </div>
+      </div>
+      <button id="btnCancelInLoader" class="btn-cancel" style="padding:0.4rem 0.8rem; font-size:0.85rem;">
+        <span>✖ Cancel Request</span>
+      </button>
+    </div>
+
+    <!-- Real-time live drafting console -->
+    <div class="terminal-container" style="background:#09090c; border:1px solid var(--border); border-radius:6px; padding:0.9rem; text-align:left; font-family:var(--font-mono); font-size:0.78rem; max-height:260px; overflow-y:auto; color:#a6accd;" id="terminalConsole">
+      <div style="color:var(--accent-warm); border-bottom:1px solid rgba(255,255,255,0.08); padding-bottom:0.4rem; margin-bottom:0.6rem; display:flex; justify-content:space-between;">
+        <span>// Live Manuscript Stream (<span id="streamCharCount">0</span> chars)</span>
+        <span id="streamPhaseBadge" style="color:var(--accent-cool);">Drafting</span>
+      </div>
+      <div id="liveStreamBody" style="white-space:pre-wrap; word-break:break-word; line-height:1.5; color:#abb2bf;">Waiting for stream...</div>
+    </div>
+  </div>
+
+  <!-- RESULTS DISPLAY (Matching solntse_translation.html format) -->
+  <main class="results-wrapper" id="resultsWrapper">
+    
+    <!-- Results Header -->
+    <div class="results-header">
+      <div class="song-title-group">
+        <h2 id="resultTitle">Title</h2>
+        <div class="sub" id="resultSubtitle">Subtitle breakdown</div>
+      </div>
+      <div class="export-toolbar">
+        <button class="btn-icon" id="btnExportHtml" title="Export self-contained standalone HTML like solntse_translation.html">
+          <span>💾</span>
+          <span>Export Standalone HTML</span>
+        </button>
+        <button class="btn-icon" id="btnCopyMarkdown" title="Copy breakdown as Markdown">
+          <span>📋</span>
+          <span>Copy Markdown</span>
+        </button>
+        <button class="btn-icon" id="btnExportAnki" title="Export key words as Anki CSV">
+          <span>🃏</span>
+          <span>Export Anki CSV</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Legend -->
+    <div class="legend">
+      <div class="legend-item"><div class="dot dot-ru"></div><span>Original Text (Neural Voice)</span></div>
+      <div class="legend-item"><div class="dot dot-rom"></div><span>Romanized & Stressed</span></div>
+      <div class="legend-item"><div class="dot dot-wfw"></div><span>Word-for-word Morphology (Click for Wiktionary)</span></div>
+      <div class="legend-item"><div class="dot dot-tr"></div><span>Natural Translation</span></div>
+      <div class="legend-item"><div class="dot dot-note"></div><span>Linguistic / Poetic Notes</span></div>
+    </div>
+
+    <!-- Section Blocks Container -->
+    <div id="breakdownSectionsContainer"></div>
+
+    <!-- SCHOLARLY LEARNING SECTION & CASE GLOSSARY (FOOTER) -->
+    <section class="learning-tabs">
+      <div class="tab-nav">
+        <button class="tab-btn active" data-tab="tabCases">Case & Grammar Glossary</button>
+        <button class="tab-btn" data-tab="tabVocab">Key Vocabulary (<span id="vocabCount">0</span>)</button>
+        <button class="tab-btn" data-tab="tabFlashcards">Flashcard Study Mode</button>
+        <button class="tab-btn" data-tab="tabContext">Poetic & Cultural Context</button>
+      </div>
+
+      <!-- Tab: Case Glossary -->
+      <div class="tab-panel active" id="tabCases">
+        <div class="case-list" id="caseListContainer"></div>
+      </div>
+
+      <!-- Tab: Key Vocabulary -->
+      <div class="tab-panel" id="tabVocab">
+        <div class="vocab-table-wrapper">
+          <table class="vocab-table">
+            <thead>
+              <tr>
+                <th>Word</th>
+                <th>Lemma</th>
+                <th>Part of Speech</th>
+                <th>Definition</th>
+                <th>Level</th>
+              </tr>
+            </thead>
+            <tbody id="vocabTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab: Flashcards -->
+      <div class="tab-panel" id="tabFlashcards">
+        <p style="font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); margin-bottom: 1rem;">
+          Click any card to flip and reveal its translation and grammar notes.
+        </p>
+        <div class="flashcards-container" id="flashcardsContainer"></div>
+      </div>
+
+      <!-- Tab: Cultural Context -->
+      <div class="tab-panel" id="tabContext">
+        <div class="context-box">
+          <h4>// Poetic & Linguistic Notes</h4>
+          <p id="contextText">Context and cultural background...</p>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+</div>
+
+<!-- WORD INSPECTOR MODAL WITH WIKTIONARY NON-AI LOOKUP -->
+<div class="word-inspector-modal" id="wordInspectorModal">
+  <div class="inspector-card">
+    <button class="inspector-close" id="btnInspectorClose">&times;</button>
+    <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+      <div>
+        <div class="inspector-word" id="inspWord">Слово</div>
+        <div class="inspector-lemma" id="inspLemma">Lemma: слово</div>
+      </div>
+      <button class="btn-icon" id="btnInspSpeak" style="margin-top:4px;">
+        <span>🔊 Neural Voice</span>
+      </button>
+    </div>
+
+    <!-- Local Morphology Breakdown -->
+    <div class="inspector-details-grid">
+      <div class="inspector-item">
+        <div class="inspector-item-label">Morphology (pymorphy3)</div>
+        <div class="inspector-item-val" id="inspGrammar">n. neut. nom.sg.</div>
+      </div>
+      <div class="inspector-item">
+        <div class="inspector-item-label">Dictionary Lemma</div>
+        <div class="inspector-item-val" id="inspTrans">слово</div>
+      </div>
+    </div>
+
+    <!-- Non-AI Supplementary API: Wiktionary Academic Dictionary -->
+    <div class="wiktionary-section">
+      <div class="wiktionary-header">
+        <span>📖 Wiktionary Academic Dictionary</span>
+        <span id="wikLoader" class="wik-spinner" style="display:none;">Searching...</span>
+      </div>
+      <div id="wikEntriesContainer" class="wiktionary-entries">
+        <div class="wik-placeholder">Fetching dictionary definition...</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- CUSTOM PROVIDER & OLLAMA CONFIGURATION MODAL -->
+<div class="word-inspector-modal" id="customProviderModal" style="display:none;">
+  <div class="inspector-card" style="max-width:540px;">
+    <button class="inspector-close" id="btnCloseCustomProviderModal">&times;</button>
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.2rem; border-bottom:1px solid var(--border-subtle); padding-bottom:0.6rem;">
+      <div style="font-family:var(--font-mono); font-size:1rem; font-weight:600; color:var(--accent-warm);">
+        ⚙️ Custom API Provider Settings
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem; text-align:left;">
+      <div>
+        <label style="font-family:var(--font-mono); font-size:0.78rem; color:var(--muted); display:block; margin-bottom:0.35rem;">
+          Quick Presets:
+        </label>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button type="button" class="btn-icon" id="btnPresetOllama">🦙 Ollama (Local 11434)</button>
+          <button type="button" class="btn-icon" id="btnPresetLMStudio">🏛️ LM Studio (Local 1234)</button>
+          <button type="button" class="btn-icon" id="btnPresetOpenRouter">🌐 OpenRouter</button>
+          <button type="button" class="btn-icon" id="btnPresetDeepSeek">🐋 DeepSeek API</button>
+        </div>
+      </div>
+
+      <div>
+        <label for="cfgBaseUrl" style="font-family:var(--font-mono); font-size:0.78rem; color:var(--muted); display:block; margin-bottom:0.35rem;">
+          Base URL / Endpoint:
+        </label>
+        <input type="text" id="cfgBaseUrl" class="field-input" placeholder="http://localhost:11434/v1" style="width:100%; font-family:var(--font-mono); font-size:0.85rem;">
+        <small style="color:var(--muted); font-size:0.72rem; display:block; margin-top:2px;">OpenAI-compatible base URL (e.g. <code>http://localhost:11434/v1</code>, <code>http://localhost:1234/v1</code>, <code>https://api.openai.com/v1</code>)</small>
+      </div>
+
+      <div>
+        <label for="cfgModelName" style="font-family:var(--font-mono); font-size:0.78rem; color:var(--muted); display:block; margin-bottom:0.35rem;">
+          Model Name / Identifier:
+        </label>
+        <input type="text" id="cfgModelName" class="field-input" placeholder="llama3.2" style="width:100%; font-family:var(--font-mono); font-size:0.85rem;">
+      </div>
+
+      <div>
+        <label for="cfgApiKey" style="font-family:var(--font-mono); font-size:0.78rem; color:var(--muted); display:block; margin-bottom:0.35rem;">
+          API Key (Optional for local Ollama / LM Studio):
+        </label>
+        <input type="password" id="cfgApiKey" class="field-input" placeholder="sk-... (leave blank for local servers)" style="width:100%; font-family:var(--font-mono); font-size:0.85rem;">
+      </div>
+
+      <!-- Test Connection Result Area -->
+      <div id="cfgTestResult" style="display:none; padding:0.6rem 0.8rem; border-radius:4px; font-family:var(--font-mono); font-size:0.78rem;"></div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.5rem; border-top:1px solid var(--border-subtle); padding-top:0.9rem;">
+        <button type="button" class="btn-icon" id="btnTestProviderConnection">
+          <span>📡 Test Connection</span>
+        </button>
+        <div style="display:flex; gap:0.5rem;">
+          <button type="button" class="btn-icon" id="btnCancelCustomProvider">Cancel</button>
+          <button type="button" class="btn-primary" id="btnSaveCustomProvider">Save & Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST MESSAGE -->
+<div class="toast-msg" id="toastMsg">Notification message</div>
+
+<script src="/static/js/app.js"></script>
+</body>
+</html>

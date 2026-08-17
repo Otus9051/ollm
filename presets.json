@@ -1,0 +1,414 @@
+[
+  {
+    "id": "vstrechnaya",
+    "title": "Первая встречная",
+    "artist": "RSAC",
+    "language": "Russian",
+    "lyrics": "[Интро]\nВ тот день по главному проспекту Свердловска прошёл необыкновенный трамвай, который можно было бы назвать «Трамвай Счастья»\n\n[Куплет 1]\nВновь нам солжёт\nОбщая история масс\nОбщая история нас\nЭто пьяные вопли в ногах\nА всё, что есть у меня\nСмелость в карманах пустых\nОткрытку строчек простых\nЯ подарю тебе навсегда\n\n[Припев]\nПервая встречная, люби меня вечно\nЛюби меня вечно, люби меня вечно\nПервая встречная, люби меня вечно\nЛюби меня вечно, люби\n\n[Куплет 2]\nТысячи невстреченных глаз\nОдиночества сотни лет\nТы все лица, плоть и слова\nПроменяешь на мёртвый букет\nПроменял на мёртвый букет\nЯ вражду, что так долго носил\nТо прощение, победившее злость\nТо случайность, победившая мир\n\n[Бридж]\nПервая встречная, люби меня вечно\nЛюби меня вечно, люби меня вечно\nПервая встречная, люби меня вечно\nЛюби меня вечно, люби\n(Люби меня вечно, люби)",
+    "cachedBreakdown": {
+      "songTitle": {
+        "orig": "Первая встречная",
+        "en": "The First Stranger",
+        "rom": "Pervaya vstrechnaya"
+      },
+      "artist": {
+        "orig": "RSAC",
+        "en": "RSAC"
+      },
+      "language": "Russian",
+      "culturalContext": "A raw, nostalgic Russian indie-rock anthem set against the backdrop of Sverdlovsk (Soviet-era Yekaterinburg). The song explores ephemeral romance, disillusionment with mass culture, and emotional redemption through chance encounters. It blends a gritty urban aesthetic with a romantic, almost desperate yearning for connection.",
+      "sections": [
+        {
+          "sectionType": "intro",
+          "sectionLabel": "[Интро]",
+          "isChorus": false,
+          "lines": [
+            {
+              "ru": "В тот день по главному проспекту Свердловска прошёл необыкновенный трамвай, который можно было бы назвать «Трамвай Счастья»",
+              "rom": "V tot den' po glavnomu prospektu Sverdlovska proshyol neobyknovennyy tramvay, kotoryy mozhno bylo by nazvat' «Tramvay Schast'ya»",
+              "wfw": [
+                {
+                  "orig": "В",
+                  "trans": "In",
+                  "grammar": "Preposition",
+                  "lemma": "в"
+                },
+                {
+                  "orig": "тот",
+                  "trans": "that",
+                  "grammar": "Demonstrative Pronoun (Accusative)",
+                  "lemma": "тот"
+                },
+                {
+                  "orig": "день",
+                  "trans": "day",
+                  "grammar": "Noun (Accusative Singular)",
+                  "lemma": "день"
+                },
+                {
+                  "orig": "по",
+                  "trans": "along",
+                  "grammar": "Preposition",
+                  "lemma": "по"
+                },
+                {
+                  "orig": "главному",
+                  "trans": "the main",
+                  "grammar": "Adjective (Dative Singular)",
+                  "lemma": "главный"
+                },
+                {
+                  "orig": "проспекту",
+                  "trans": "avenue",
+                  "grammar": "Noun (Dative Singular)",
+                  "lemma": "проспект"
+                },
+                {
+                  "orig": "Свердловска",
+                  "trans": "of Sverdlovsk",
+                  "grammar": "Noun (Genitive Singular)",
+                  "lemma": "Свердловск"
+                },
+                {
+                  "orig": "прошёл",
+                  "trans": "passed",
+                  "grammar": "Verb (Past Tense, Masculine)",
+                  "lemma": "пройти"
+                },
+                {
+                  "orig": "необыкновенный",
+                  "trans": "extraordinary",
+                  "grammar": "Adjective (Nominative Masculine)",
+                  "lemma": "необыкновенный"
+                },
+                {
+                  "orig": "трамвай",
+                  "trans": "tram",
+                  "grammar": "Noun (Nominative Singular)",
+                  "lemma": "трамвай"
+                }
+              ],
+              "translation": "On that day, an extraordinary tram passed along the main avenue of Sverdlovsk, which one could have called the 'Tram of Happiness'.",
+              "note": "Sverdlovsk is the Soviet name for Yekaterinburg. The 'Tram of Happiness' is a romantic trope for unexpected joy.",
+              "isChorus": false
+            }
+          ]
+        },
+        {
+          "sectionType": "verse",
+          "sectionLabel": "[Куплет 1]",
+          "isChorus": false,
+          "lines": [
+            {
+              "ru": "Вновь нам солжёт общая история масс",
+              "rom": "Vnov' nam solzhyot obshchaya istoriya mass",
+              "wfw": [
+                {
+                  "orig": "Вновь",
+                  "trans": "Again",
+                  "grammar": "Adverb",
+                  "lemma": "вновь"
+                },
+                {
+                  "orig": "нам",
+                  "trans": "to us",
+                  "grammar": "Pronoun (Dative)",
+                  "lemma": "мы"
+                },
+                {
+                  "orig": "солжёт",
+                  "trans": "will lie",
+                  "grammar": "Verb (Future 3rd Sing)",
+                  "lemma": "солгать"
+                },
+                {
+                  "orig": "общая",
+                  "trans": "common",
+                  "grammar": "Adjective (Nominative)",
+                  "lemma": "общий"
+                },
+                {
+                  "orig": "история",
+                  "trans": "history",
+                  "grammar": "Noun (Nominative)",
+                  "lemma": "история"
+                },
+                {
+                  "orig": "масс",
+                  "trans": "of masses",
+                  "grammar": "Noun (Genitive Plural)",
+                  "lemma": "масса"
+                }
+              ],
+              "translation": "Once again, the common history of the masses will lie to us.",
+              "note": "A cynical take on collective identity vs. personal reality.",
+              "isChorus": false
+            },
+            {
+              "ru": "Общая история нас",
+              "rom": "Obshchaya istoriya nas",
+              "wfw": [
+                {
+                  "orig": "нас",
+                  "trans": "of us",
+                  "grammar": "Pronoun (Genitive)",
+                  "lemma": "мы"
+                }
+              ],
+              "translation": "The common history of us.",
+              "note": "Refers to the collective experience shared by the speaker and the listener.",
+              "isChorus": false
+            },
+            {
+              "ru": "Это пьяные вопли в ногах",
+              "rom": "Eto p'yanyye vopli v nogakh",
+              "wfw": [
+                {
+                  "orig": "пьяные",
+                  "trans": "drunk",
+                  "grammar": "Adjective (Nominative Plural)",
+                  "lemma": "пьяный"
+                },
+                {
+                  "orig": "вопли",
+                  "trans": "shouts",
+                  "grammar": "Noun (Nominative Plural)",
+                  "lemma": "вопль"
+                },
+                {
+                  "orig": "в ногах",
+                  "trans": "at feet",
+                  "grammar": "Prepositional Phrase",
+                  "lemma": "нога"
+                }
+              ],
+              "translation": "These are drunken shouts at [our] feet.",
+              "note": "Suggests a gritty, street-level atmosphere.",
+              "isChorus": false
+            },
+            {
+              "ru": "А всё, что есть у меня — смелость в карманах пустых",
+              "rom": "A vsyo, chto yest' u menya — smelost' v karmanakh pustykh",
+              "wfw": [
+                {
+                  "orig": "смелость",
+                  "trans": "courage",
+                  "grammar": "Noun (Nominative)",
+                  "lemma": "смелость"
+                },
+                {
+                  "orig": "карманах",
+                  "trans": "pockets",
+                  "grammar": "Noun (Prepositional Plural)",
+                  "lemma": "карман"
+                },
+                {
+                  "orig": "пустых",
+                  "trans": "empty",
+                  "grammar": "Adjective (Prepositional Plural)",
+                  "lemma": "пустой"
+                }
+              ],
+              "translation": "And all I have is courage in empty pockets.",
+              "note": "A classic image of the 'noble' but broke romantic hero.",
+              "isChorus": false
+            }
+          ]
+        },
+        {
+          "sectionType": "chorus",
+          "sectionLabel": "[Припев]",
+          "isChorus": true,
+          "lines": [
+            {
+              "ru": "Первая встречная, люби меня вечно",
+              "rom": "Pervaya vstrechnaya, lyubi menya vechno",
+              "wfw": [
+                {
+                  "orig": "Первая",
+                  "trans": "The first",
+                  "grammar": "Adjective (Nominative Feminine)",
+                  "lemma": "первый"
+                },
+                {
+                  "orig": "встречная",
+                  "trans": "encountered woman",
+                  "grammar": "Substantivized Adjective",
+                  "lemma": "встречная"
+                },
+                {
+                  "orig": "люби",
+                  "trans": "love",
+                  "grammar": "Verb (Imperative)",
+                  "lemma": "любить"
+                },
+                {
+                  "orig": "вечно",
+                  "trans": "forever",
+                  "grammar": "Adverb",
+                  "lemma": "вечно"
+                }
+              ],
+              "translation": "First stranger, love me forever.",
+              "note": "The term 'pervaya vstrechnaya' usually means the first random girl one meets.",
+              "isChorus": true
+            }
+          ]
+        },
+        {
+          "sectionType": "verse",
+          "sectionLabel": "[Куплет 2]",
+          "isChorus": false,
+          "lines": [
+            {
+              "ru": "Тысячи невстреченных глаз, одиночества сотни лет",
+              "rom": "Tysyachi nevstrechennykh glaz, odinochestva sotni let",
+              "wfw": [
+                {
+                  "orig": "Тысячи",
+                  "trans": "Thousands",
+                  "grammar": "Noun (Nominative)",
+                  "lemma": "тысяча"
+                },
+                {
+                  "orig": "невстреченных",
+                  "trans": "unmet",
+                  "grammar": "Participle (Genitive Plural)",
+                  "lemma": "встретить"
+                },
+                {
+                  "orig": "одиночества",
+                  "trans": "of solitude",
+                  "grammar": "Noun (Genitive Singular)",
+                  "lemma": "одиночество"
+                }
+              ],
+              "translation": "Thousands of unmet eyes, hundreds of years of solitude.",
+              "note": "Likely a reference to Gabriel García Márquez's novel.",
+              "isChorus": false
+            },
+            {
+              "ru": "Ты все лица, плоть и слова променяешь на мёртвый букет",
+              "rom": "Ty vse litsa, plot' i slova promenyaesh' na myortvyy buket",
+              "wfw": [
+                {
+                  "orig": "променяешь",
+                  "trans": "you will trade",
+                  "grammar": "Verb (Future 2nd Sing)",
+                  "lemma": "променять"
+                },
+                {
+                  "orig": "мёртвый",
+                  "trans": "dead",
+                  "grammar": "Adjective (Accusative)",
+                  "lemma": "мёртвый"
+                },
+                {
+                  "orig": "букет",
+                  "trans": "bouquet",
+                  "grammar": "Noun (Accusative)",
+                  "lemma": "букет"
+                }
+              ],
+              "translation": "You will trade all faces, flesh, and words for a dead bouquet.",
+              "note": "The 'dead bouquet' suggests artificiality or a hollow tradition of romance.",
+              "isChorus": false
+            },
+            {
+              "ru": "То прощение, победившее злость; то случайность, победившая мир",
+              "rom": "To proshcheniye, pobedivsheye zlost'; to sluchaynost', pobedivshaya mir",
+              "wfw": [
+                {
+                  "orig": "прощение",
+                  "trans": "forgiveness",
+                  "grammar": "Noun (Nominative)",
+                  "lemma": "прощение"
+                },
+                {
+                  "orig": "победившее",
+                  "trans": "that defeated",
+                  "grammar": "Participle (Neuter)",
+                  "lemma": "победить"
+                },
+                {
+                  "orig": "случайность",
+                  "trans": "chance",
+                  "grammar": "Noun (Nominative)",
+                  "lemma": "случайность"
+                }
+              ],
+              "translation": "Either that forgiveness that defeated anger, or that chance encounter that defeated the world.",
+              "note": "Juxtaposes moral victory (forgiveness) with existential victory (chance).",
+              "isChorus": false
+            }
+          ]
+        }
+      ],
+      "caseGlossary": [
+        {
+          "case": "Dative / Дательный",
+          "usage": "Indicates direction or indirect object",
+          "example": "по проспекту (along the avenue), нам (to us)"
+        },
+        {
+          "case": "Genitive / Родительный",
+          "usage": "Indicates possession or quantity",
+          "example": "тысячи глаз (thousands of eyes), масс (of masses)"
+        },
+        {
+          "case": "Prepositional / Предложный",
+          "usage": "Indicates location after certain prepositions",
+          "example": "в карманах (in pockets)"
+        }
+      ],
+      "keyVocabulary": [
+        {
+          "word": "встречная",
+          "lemma": "встречный",
+          "pos": "adj / noun",
+          "trans": "stranger (female) encountered",
+          "level": "B1",
+          "note": "Used here as a noun meaning the first person one comes across."
+        },
+        {
+          "word": "променяешь",
+          "lemma": "променять",
+          "pos": "verb",
+          "trans": "will trade / exchange",
+          "level": "B2",
+          "note": "Usually implies exchanging something valuable for something of lesser worth."
+        },
+        {
+          "word": "случайность",
+          "lemma": "случайность",
+          "pos": "noun",
+          "trans": "chance / coincidence",
+          "level": "B2",
+          "note": "The core theme: the power of accidental meetings."
+        },
+        {
+          "word": "вечно",
+          "lemma": "вечно",
+          "pos": "adverb",
+          "trans": "forever / eternally",
+          "level": "A2",
+          "note": "Common in romantic poetry and pop lyrics."
+        }
+      ]
+    }
+  },
+  {
+    "id": "solntse",
+    "title": "Солнце",
+    "artist": "Светлана Лобода",
+    "language": "Russian",
+    "lyrics": "[Куплет 1]\nПожелтевший от время конверт\nСнова пахнет тобой, навевая весну\nОгрубела бумага листов\nСкомканные края\nЯ ладонью прижму\nИ почерком твоим\nВ полутьме заучу эти строки\nКак будто бы гимн\n\n[Припев]\nСолнце, скажи мне, скажи\nПочему так часто льют дожди?\nСолнце, прошу, озари\nВсё, что было у нас впереди\n\n[Куплет 2]\nСквозь дивный сон и сумрак ночи\nЦарит, где холодная мгла\nКак наяву, ты смотрела мне в очи\nИ прошептала слова"
+  },
+  {
+    "id": "gruppa_krovi",
+    "title": "Группа крови",
+    "artist": "Кино (Виктор Цой)",
+    "language": "Russian",
+    "lyrics": "[Куплет 1]\nТёплое место, но улицы ждут отпечатков наших ног\nЗвёздная пыль на сапогах\nМягкое кресло, клетчатый плед, не нажатый вовремя курок\nСолнечный день в ослепительных снах\n\n[Припев]\nГруппа крови на рукаве\nМой порядковый номер на рукаве\nПожелай мне удачи в бою, пожелай мне\nНе остаться в этой траве\nНе остаться в этой траве\nПожелай мне удачи, пожелай мне удачи"
+  }
+]
