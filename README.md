@@ -63,7 +63,6 @@ A full-stack, multi-provider web application and language learning studio design
 translate/
 ├── app.py                  # Main Flask application, SSE streaming routes, TTS & morphology
 ├── search_service.py       # Wikipedia + DuckDuckGo grounding & entity disambiguation engine
-├── presets.json            # Curated library of famous songs (Kino, Peremotka, Duman, etc.)
 ├── templates/
 │   └── index.html          # Web interface, workbench, tabs, and modals
 ├── static/
