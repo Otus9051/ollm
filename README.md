@@ -1,4 +1,4 @@
-# 📜 Gemini Lyric Translator & Breakdown Studio
+# 🪶 OLLM — Otus' Languages Learned from Music
 ### *Literary Lyric Translation, Universal Linguistic Morphology, Scholarly Cultural Grounding, and Neural Audio Studio*
 
 A full-stack, multi-provider web application and language learning studio designed for deep, scholarly deconstruction of world song lyrics. Translates lyrics line-by-line into natural, poetic English alongside word-for-word morphology, romanized phonetics, grammatical case glossaries, interactive flashcards, Wiktionary lookup, and multi-source cultural research grounding.

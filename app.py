@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Literary Lyric Translator & Language Learning Studio
-Multi-Provider: OpenRouter (Free Models), Groq, and Google Gemini
+OLLM — Otus' Languages Learned from Music
+Multi-Provider: Google Gemini, Groq, Ollama, LocalAI, and OpenRouter
 pymorphy3 Local Morphology, Wiktionary, & Edge Neural TTS
 """
 
@@ -620,7 +620,7 @@ def dynamic_models():
                 headers={
                     'Authorization': f'Bearer {OPENROUTER_API_KEY}',
                     'HTTP-Referer': 'http://127.0.0.1:5000',
-                    'X-Title': 'Literary Lyric Translator'
+                    'X-Title': "OLLM — Otus' Languages Learned from Music"
                 }
             )
             with urllib.request.urlopen(req, timeout=6) as resp:
@@ -706,7 +706,7 @@ def dictionary_lookup():
         url = f"https://en.wiktionary.org/api/rest_v1/page/definition/{encoded}"
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "LiteraryLyricTranslator/1.0 (Language study tool)"}
+            headers={"User-Agent": "OLLM/1.0 (Otus' Languages Learned from Music language study tool)"}
         )
         with urllib.request.urlopen(req, timeout=6) as resp:
             return json.loads(resp.read().decode('utf-8'))
@@ -771,7 +771,7 @@ def test_provider():
             base += '/v1'
         target_url = f"{base}/chat/completions"
 
-    headers = {'Content-Type': 'application/json', 'User-Agent': 'LiteraryLyricTranslator/1.0'}
+    headers = {'Content-Type': 'application/json', 'User-Agent': 'OLLM/1.0 (Otus Languages Learned from Music)'}
     if api_key:
         headers['Authorization'] = f"Bearer {api_key}"
 
@@ -882,7 +882,7 @@ def translate_stream():
 
             headers = {
                 'Content-Type': 'application/json',
-                'User-Agent': 'LiteraryLyricTranslator/1.0'
+                'User-Agent': "OLLM/1.0 (Otus' Languages Learned from Music)"
             }
             if custom_api_key:
                 headers['Authorization'] = f"Bearer {custom_api_key}"
@@ -943,7 +943,7 @@ def translate_stream():
                     'Authorization': f'Bearer {OPENROUTER_API_KEY}',
                     'Content-Type': 'application/json',
                     'HTTP-Referer': 'http://127.0.0.1:5000',
-                    'X-Title': 'Literary Lyric Translator'
+                    'X-Title': "OLLM — Otus' Languages Learned from Music"
                 }
             )
             try:
@@ -1402,5 +1402,5 @@ def export_html():
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
-    print(f"Starting Literary Lyric Translator on http://127.0.0.1:{port}")
+    print(f"Starting OLLM (Otus' Languages Learned from Music) on http://127.0.0.1:{port}")
     app.run(host='0.0.0.0', port=port, debug=True)

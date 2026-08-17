@@ -75,7 +75,7 @@ def fetch_wiki_summary_for_title(title: str, lang_code: str = 'en') -> dict:
         url = f"https://{lang_code}.wikipedia.org/api/rest_v1/page/summary/{encoded_title}"
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "LiteraryLyricTranslator/1.0 (Educational music research tool)"}
+            headers={"User-Agent": "OLLM/1.0 (Otus' Languages Learned from Music research tool)"}
         )
         with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode('utf-8'))
@@ -132,7 +132,7 @@ def search_wikipedia(artist: str, song_title: str, language: str = 'Russian') ->
                 search_url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(q)}&format=json"
                 req = urllib.request.Request(
                     search_url,
-                    headers={"User-Agent": "LiteraryLyricTranslator/1.0 (Educational music research tool)"}
+                    headers={"User-Agent": "OLLM/1.0 (Otus' Languages Learned from Music research tool)"}
                 )
                 with urllib.request.urlopen(req, timeout=4) as resp:
                     res_json = json.loads(resp.read().decode('utf-8'))

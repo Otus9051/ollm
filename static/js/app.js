@@ -1,6 +1,6 @@
 /**
- * Literary Lyric Translator & Language Learning Studio
- * Default Live SSE Streaming, Edge Neural TTS, and Local Morphology
+ * OLLM — Otus' Languages Learned from Music
+ * Default Live SSE Streaming, Edge Neural TTS, and Universal Morphology
  */
 
 document.addEventListener('DOMContentLoaded', () => {
