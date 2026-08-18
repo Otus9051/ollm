@@ -1,5 +1,5 @@
 """
-search_service.py - Multi-Source Web & Wikipedia Grounding Service for Lyric Translation
+Multi-Source Web & Wikipedia Grounding Service for Lyric Translation.
 Includes music ontology filtering and entity disambiguation.
 """
 
@@ -8,8 +8,9 @@ import json
 import urllib.request
 import urllib.error
 import urllib.parse
-
 import warnings
+from config import LANG_CODE_MAP
+
 warnings.filterwarnings('ignore', category=RuntimeWarning, module='duckduckgo_search')
 
 try:
@@ -40,22 +41,6 @@ MUSIC_ONTOLOGY_KEYWORDS = {
     'lied', 'chanson', 'canción', 'canzone', 'disco', 'groupe', 'banda', 'cantante'
 }
 
-LANG_CODE_MAP = {
-    'russian': 'ru', 'ru': 'ru',
-    'turkish': 'tr', 'tr': 'tr',
-    'japanese': 'ja', 'ja': 'ja',
-    'spanish': 'es', 'es': 'es',
-    'french': 'fr', 'fr': 'fr',
-    'german': 'de', 'de': 'de',
-    'italian': 'it', 'it': 'it',
-    'korean': 'ko', 'ko': 'ko',
-    'chinese': 'zh', 'zh': 'zh',
-    'swedish': 'sv', 'sv': 'sv',
-    'polish': 'pl', 'pl': 'pl',
-    'ukrainian': 'uk', 'uk': 'uk',
-    'english': 'en', 'en': 'en'
-}
-
 
 def is_music_related_text(text: str) -> bool:
     """Check if the text contains keywords related to the music domain."""
@@ -82,11 +67,11 @@ def fetch_wiki_summary_for_title(title: str, lang_code: str = 'en') -> dict:
             extract = data.get('extract', '')
             desc = data.get('description', '')
             page_type = data.get('type', '')
-            
+
             # Reject disambiguation pages without content
             if page_type == 'disambiguation' and not extract:
                 return None
-                
+
             return {
                 'title': data.get('title', title),
                 'description': desc,
@@ -152,8 +137,6 @@ def search_wikipedia(artist: str, song_title: str, language: str = 'Russian') ->
                         extract = summary.get('extract', '')
 
                         # Disambiguation / Ontology Validation:
-                        # Check if title, description, or extract contains musical ontology keywords
-                        # or matches the requested artist/song name.
                         combined_meta = f"{title} {desc} {extract[:300]}"
                         if is_music_related_text(combined_meta):
                             valid_results.append({

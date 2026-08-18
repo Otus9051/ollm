@@ -68,8 +68,24 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 
 ```
 translate/
-├── app.py                  # Main Flask application, SSE streaming routes, TTS & morphology
-├── search_service.py       # Wikipedia + DuckDuckGo grounding & entity disambiguation engine
+├── app.py                  # Lightweight application factory & entrypoint
+├── config.py               # Centralized configuration, environment variables, & constants
+├── server.py               # Production WSGI runners (Waitress & Gunicorn) & CLI argument dispatcher
+├── services/
+│   ├── search.py           # Multi-source grounding engine (Wikipedia + DuckDuckGo)
+│   ├── morphology.py       # pymorphy3 morphology, repeat compression, & case glossaries
+│   ├── prompts.py          # Multilingual system prompt templates & section builders
+│   ├── providers.py        # LLM streaming clients (Gemini, Groq, OpenRouter, Custom/Ollama)
+│   ├── tts.py              # Neural audio studio (Edge TTS & gTTS) with caching
+│   ├── dictionary.py       # Wiktionary academic word inspector service
+│   └── exporter.py         # Standalone publication-ready HTML export generator
+├── routes/
+│   ├── main.py             # Index and health check endpoints
+│   ├── models.py           # Dynamic model catalog endpoint
+│   ├── translate.py        # SSE streaming translation & provider testing endpoints
+│   ├── tts.py              # Neural audio streaming endpoint
+│   ├── dictionary.py       # Word inspector dictionary endpoint
+│   └── export.py           # HTML export endpoint
 ├── templates/
 │   └── index.html          # Web interface, workbench, tabs, and modals
 ├── static/
@@ -106,9 +122,35 @@ OPENROUTER_API_KEY=your_openrouter_api_key_here
 *(At least one API key is required. `GEMINI_API_KEY` is used by default for Gemini 3.5 Flash Lite).*
 
 ### 4. Run Application
+
+#### Development Mode (Flask Dev Server with Live Reload)
 ```bash
 python3 app.py
 ```
+
+#### Production Mode (Production WSGI Server)
+Run using the built-in `--prod` flag (uses **Waitress** by default, multi-threaded & cross-platform):
+```bash
+python3 app.py --prod
+```
+
+Or specify the backend explicitly:
+```bash
+# Run with Waitress (multi-threaded, recommended for all platforms)
+python3 app.py --server waitress --port 5000 --threads 8
+
+# Run with Gunicorn (UNIX/Linux)
+python3 app.py --server gunicorn --port 5000 --workers 4 --threads 4
+
+# Or run directly with gunicorn command
+gunicorn -w 4 --threads 4 -b 0.0.0.0:5000 app:app
+```
+
+#### View All CLI Options
+```bash
+python3 app.py --help
+```
+
 Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
 
 ---
