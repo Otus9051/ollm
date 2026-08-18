@@ -2,7 +2,12 @@
 ### *Literary Lyric Translation, Universal Linguistic Morphology, Scholarly Cultural Grounding, and Neural Audio Studio*
 
 A full-stack, multi-provider web application and language learning studio designed for deep, scholarly deconstruction of world song lyrics. Translates lyrics line-by-line into natural, poetic English alongside word-for-word morphology, romanized phonetics, grammatical case glossaries, interactive flashcards, Wiktionary lookup, and multi-source cultural research grounding.
+---
+This is mainly an app that I made to help myself learn languages from the songs I love, most of the functionality is tailored towards Russian, however, all other languages provided have been tested and they work atleast for the core translation functionality.
 
+Poems from different languages also work great.
+
+Note: This app has been purely vibecoded and comes with no guarantee of functionality, or non-functionality. PRs are welcome, however.
 ---
 
 ## 🌟 Key Features
@@ -25,7 +30,7 @@ A full-stack, multi-provider web application and language learning studio design
 - **4-Tuple Structure**: Every word is annotated with `[Original Word, English Gloss, Grammar/POS, Base Lemma]`.
 - **Hybrid Local + LLM Linguistics**:
   - **Russian**: Uses `pymorphy3` for local morphological parsing, case tag decomposition, and base lemma normalization.
-  - **World Languages** (*Turkish, Japanese, Spanish, French, German, Ukrainian, etc.*): Extracts universal POS tags, case markers, verbal aspect, and base dictionary forms.
+  - **World Languages** (*Turkish, Japanese, Spanish, French, German, Ukrainian, etc.*): Extracts universal POS tags, case markers, verbal aspect, and base dictionary forms. [Note: Japanese word detection is a bit broken, this is possibly due to the way japanese tokens are handled within the AI]
 - **Dynamic Case & Grammar Glossary**: Automatically groups and explains case suffixes, verb moods, and syntactic particles.
 
 ### 4. 📖 Offline & Non-AI Wiktionary Word Inspector
@@ -44,11 +49,13 @@ A full-stack, multi-provider web application and language learning studio design
 - Includes a live **Total Token Counter** and deduplication badge in the top header.
 
 ### 7. 🤖 Multi-Provider & Custom Model Support
-- **Google Gemini**: Gemini 3.5 Flash Lite (*Default, lightning-fast*), Gemini 3.1 Flash Lite, Gemini 3.7 Flash, Gemini 3 Flash Preview.
+- **Google Gemini**: Gemini 3.5 Flash Lite (*Default, lightning-fast, recommended*), Gemini 3.1 Flash Lite, Gemini 3.7 Flash, Gemini 3 Flash Preview.
 - **Groq**: Llama 3.3 70B Versatile, Llama 3.1 8B Instant.
 - **🦙 Ollama & LocalAI Support**: Direct plug-and-play with local Ollama (`http://localhost:11434/v1`, e.g. `llama3.2`, `qwen2.5:14b`, `deepseek-r1:8b`) or LM Studio (`http://localhost:1234/v1`).
 - **⚙️ Custom OpenAI-Compatible Endpoints**: Connect to any custom Base URL (e.g. DeepSeek API, Together AI, vLLM, or proprietary enterprise endpoints) with optional API key authentication and live connection testing.
 - **🌐 OpenRouter Model Identifiers**: Enter any model string (e.g. `anthropic/claude-3.5-sonnet`, `mistralai/mistral-large-2407`, `openai/gpt-4o-mini`).
+
+Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked perfectly. Nemotron with OpenRouter Free hits token limits while thinking, Groq always hits token limits on free (8000 tokens simply is not enough for longer songs). Ollama/Local AI/custom OpenAI-compatible endpoints have not been tested so don't rely on them. I would personally recommend Gemini 3.5 Flash Lite.
 
 ### 8. 💾 Scholarly Export Suite
 - **Standalone Interactive HTML**: Export self-contained, publication-ready HTML files styled after scholarly lyric editions.
@@ -115,8 +122,3 @@ Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
 | **ON** | **OFF** | **ON** | `🦆 DuckDuckGo Search` | Web search for reviews, forums, and indie releases. |
 | **ON** | **OFF** | **OFF** | `🧠 Pure Parametric AI` | Uses LLM's internal knowledge without external HTTP calls. |
 | **OFF** | *Disabled* | *Disabled* | `❌ Context Disabled` | Bypasses research and omits cultural context generation. |
-
----
-
-## 📄 License
-MIT License. Built for language learners, musicologists, and literary translators worldwide.
