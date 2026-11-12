@@ -79,7 +79,17 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnDismissError2 = document.getElementById('btnDismissError2');
   const btnRetryWithGemini = document.getElementById('btnRetryWithGemini');
   
+  const btnRegenerate = document.getElementById('btnRegenerate');
+
   let currentBreakdownData = null;
+
+  // Model output, dictionary text, and web-research snippets are untrusted:
+  // escape them before they go anywhere near innerHTML.
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
   let currentActiveWord = null;
   let currentAbortController = null;
   let currentAudio = null;
@@ -293,6 +303,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function showRealTokenCount(usage) {
+    if (!headerTokenCount || !usage) return;
+    const total = usage.totalTokens || ((usage.promptTokens || 0) + (usage.completionTokens || 0) + (usage.thinkingTokens || 0));
+    if (!total) return;
+    headerTokenCount.textContent = total.toLocaleString();
+    headerTokenCount.title = `Reported by provider — prompt: ${usage.promptTokens || 0}, output: ${usage.completionTokens || 0}, thinking: ${usage.thinkingTokens || 0}`;
+  }
+
   function updateLanguageControls() {
     const lang = languageSelect.value;
     if (sourceLangTag) sourceLangTag.textContent = lang;
@@ -381,19 +399,22 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const lines = text.split('\n');
+    // Mirrors the server: every distinct line is sent to the model only once.
+    const seen = new Set();
+    let lineCount = 0;
     let duplicateCount = 0;
-    for (let i = 0; i < lines.length - 1; i++) {
-      const a = lines[i].trim().toLowerCase().replace(/^[«\"\(]+|[»\"\)]+$/g, '');
-      const b = lines[i+1].trim().toLowerCase().replace(/^[«\"\(]+|[»\"\)]+$/g, '');
-      if (a && a === b && !a.startsWith('[')) {
-        duplicateCount++;
-      }
-    }
+    text.split('\n').forEach(raw => {
+      const trimmed = raw.trim();
+      if (!trimmed || (trimmed.startsWith('[') && trimmed.endsWith(']'))) return;
+      lineCount++;
+      const norm = trimmed.replace(/^[«\"\(]+|[»\"\)]+$/g, '').trim().toLowerCase() || trimmed;
+      if (seen.has(norm)) duplicateCount++;
+      else seen.add(norm);
+    });
     if (duplicateCount > 0) {
-      compressionBadge.textContent = `⚡ Saves ~${duplicateCount} repeat lines (Tokens Optimized)`;
+      compressionBadge.textContent = `⚡ ${duplicateCount} of ${lineCount} lines are repeats (translated once)`;
     } else {
-      compressionBadge.textContent = `⚡ Repeat Compression: Active (${lines.length} lines)`;
+      compressionBadge.textContent = `⚡ Repeat Compression: Active (${lineCount} lines)`;
     }
   }
 
@@ -409,7 +430,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // 3. TRANSLATION (LIVE STREAMING BY DEFAULT WITH CANCEL SUPPORT)
   // =========================================================================
-  btnTranslate.addEventListener('click', startStreamingTranslation);
+  btnTranslate.addEventListener('click', () => startStreamingTranslation());
+  if (btnRegenerate) {
+    btnRegenerate.addEventListener('click', () => startStreamingTranslation({ forceRefresh: true }));
+  }
   btnCancel.addEventListener('click', cancelOngoingTranslation);
   btnCancelInLoader.addEventListener('click', cancelOngoingTranslation);
 
@@ -577,7 +601,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  async function startStreamingTranslation() {
+  async function startStreamingTranslation({ forceRefresh = false } = {}) {
     dismissErrorAlert();
     const lyrics = lyricsInput.value.trim();
     if (!lyrics) {
@@ -602,7 +626,8 @@ document.addEventListener('DOMContentLoaded', () => {
       disableCompression: chkRepeatCompression ? !chkRepeatCompression.checked : false,
       enableCulturalContext: chkCulturalContext ? chkCulturalContext.checked : true,
       useWikipedia: chkWikipediaGrounding ? chkWikipediaGrounding.checked : true,
-      useDdg: chkDdgGrounding ? chkDdgGrounding.checked : true
+      useDdg: chkDdgGrounding ? chkDdgGrounding.checked : true,
+      forceRefresh: forceRefresh
     };
 
     const liveStreamBody = document.getElementById('liveStreamBody');
@@ -645,6 +670,7 @@ document.addEventListener('DOMContentLoaded', () => {
       let receivedChars = 0;
       let accumulatedText = '';
       let streamHasCompleted = false;
+      let reportedUsage = null;
 
       while (true) {
         const { value, done } = await reader.read();
@@ -685,13 +711,38 @@ document.addEventListener('DOMContentLoaded', () => {
                     terminalConsole.scrollTop = terminalConsole.scrollHeight;
                   }
                 }
+              } else if (eventData.type === 'reset') {
+                // A provider attempt failed mid-stream; discard its partial output.
+                accumulatedText = '';
+                if (liveStreamBody) liveStreamBody.textContent = '';
+                if (streamCharCount) streamCharCount.textContent = '0';
+              } else if (eventData.type === 'usage') {
+                reportedUsage = eventData;
+                showRealTokenCount(eventData);
               } else if (eventData.type === 'complete') {
                 streamHasCompleted = true;
-                currentBreakdownData = eventData.data;
-                renderBreakdown(eventData.data);
-                saveSongToHistory(eventData.data);
-                updateLiveTokenCount(Math.ceil(accumulatedText.length / 3.4));
-                showToast(eventData.data._linesSaved ? `Complete! (Saved ${eventData.data._linesSaved} repeat lines)` : 'Translation complete!');
+                const result = eventData.data;
+                currentBreakdownData = result;
+                renderBreakdown(result);
+                saveSongToHistory(result);
+                if (btnRegenerate) btnRegenerate.style.display = result._cached ? 'inline-flex' : 'none';
+
+                if (result._cached) {
+                  if (headerTokenCount) {
+                    headerTokenCount.textContent = '0 (cached)';
+                    headerTokenCount.title = 'Served from the local translation cache — no tokens used.';
+                  }
+                  showToast('Loaded from cache — no tokens used. Use Regenerate for a fresh translation.');
+                } else {
+                  if (reportedUsage) showRealTokenCount(reportedUsage);
+                  else updateLiveTokenCount(Math.ceil(accumulatedText.length / 3.4));
+
+                  if (result._missingLines) {
+                    showToast(`Incomplete: the model returned no translation for ${result._missingLines} line(s). Output was likely cut off.`);
+                  } else {
+                    showToast(result._linesSaved ? `Complete! (${result._linesSaved} repeat lines translated once)` : 'Translation complete!');
+                  }
+                }
               } else if (eventData.type === 'error') {
                 showErrorAlert(eventData.message, eventData.raw);
                 showToast('Model stream error encountered.');
@@ -864,8 +915,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const itemEl = document.createElement('div');
         itemEl.className = 'case-item';
         itemEl.innerHTML = `
-          <strong>// ${item.case}</strong> = ${item.usage}
-          ${item.example ? `<div class="case-example">↳ Example: <em>${item.example}</em></div>` : ''}
+          <strong>// ${escapeHtml(item.case)}</strong> = ${escapeHtml(item.usage)}
+          ${item.example ? `<div class="case-example">↳ Example: <em>${escapeHtml(item.example)}</em></div>` : ''}
         `;
         caseListContainer.appendChild(itemEl);
       });
@@ -878,11 +929,11 @@ document.addEventListener('DOMContentLoaded', () => {
     vocab.forEach(v => {
       const row = document.createElement('tr');
       row.innerHTML = `
-        <td class="word-cell">${v.word || ''}</td>
-        <td class="lemma-cell">${v.lemma || '—'}</td>
-        <td><span class="pos-tag">${v.pos || 'noun'}</span></td>
-        <td>${v.trans || ''} ${v.note ? `<small style="color:var(--muted)">(${v.note})</small>` : ''}</td>
-        <td><span class="level-badge">${v.level || 'B1'}</span></td>
+        <td class="word-cell">${escapeHtml(v.word)}</td>
+        <td class="lemma-cell">${escapeHtml(v.lemma || '—')}</td>
+        <td><span class="pos-tag">${escapeHtml(v.pos || 'noun')}</span></td>
+        <td>${escapeHtml(v.trans)} ${v.note ? `<small style="color:var(--muted)">(${escapeHtml(v.note)})</small>` : ''}</td>
+        <td><span class="level-badge">${escapeHtml(v.level || 'B1')}</span></td>
       `;
       vocabTableBody.appendChild(row);
     });
@@ -893,12 +944,12 @@ document.addEventListener('DOMContentLoaded', () => {
       card.className = 'flashcard';
       card.innerHTML = `
         <div>
-          <div class="card-front">${v.word || ''}</div>
-          <div class="card-pos">${v.pos || ''} ${v.level ? `• [${v.level}]` : ''}</div>
+          <div class="card-front">${escapeHtml(v.word)}</div>
+          <div class="card-pos">${escapeHtml(v.pos)} ${v.level ? `• [${escapeHtml(v.level)}]` : ''}</div>
         </div>
         <div class="card-back">
-          <div style="font-weight:600; color:var(--accent-warm);">${v.trans || ''}</div>
-          <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--accent-cool); margin-top:4px;">Base: ${v.lemma || '—'}</div>
+          <div style="font-weight:600; color:var(--accent-warm);">${escapeHtml(v.trans)}</div>
+          <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--accent-cool); margin-top:4px;">Base: ${escapeHtml(v.lemma || '—')}</div>
         </div>
       `;
       card.addEventListener('click', () => {
@@ -950,11 +1001,11 @@ document.addEventListener('DOMContentLoaded', () => {
         dictData.entries.forEach(entry => {
           const entryEl = document.createElement('div');
           entryEl.className = 'wik-entry-item';
-          entryEl.innerHTML = `<span class="wik-pos-tag">[${entry.pos}]</span> ${entry.definition}`;
+          entryEl.innerHTML = `<span class="wik-pos-tag">[${escapeHtml(entry.pos)}]</span> ${escapeHtml(entry.definition)}`;
           wikEntriesContainer.appendChild(entryEl);
         });
       } else {
-        wikEntriesContainer.innerHTML = `<div class="wik-placeholder">${dictData.info || 'No formal Wiktionary entry found for this word form.'}</div>`;
+        wikEntriesContainer.innerHTML = `<div class="wik-placeholder">${escapeHtml(dictData.info || 'No formal Wiktionary entry found for this word form.')}</div>`;
       }
     } catch (e) {
       wikLoader.style.display = 'none';
@@ -988,7 +1039,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const lang = languageSelect ? languageSelect.value : 'Russian';
-    const voice = voiceSelect ? voiceSelect.value : (LANG_VOICE_PRESETS[lang] || 'ru-RU-SvetlanaNeural');
+    const voice = voiceSelect ? voiceSelect.value : 'ru-RU-SvetlanaNeural';
     const audioUrl = `/api/tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(lang)}`;
     
     const audio = new Audio(audioUrl);
@@ -1134,6 +1185,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const idx = parseInt(pick, 10) - 1;
       if (history[idx]) {
         currentBreakdownData = history[idx];
+        if (btnRegenerate) btnRegenerate.style.display = 'none';
         renderBreakdown(history[idx]);
         showToast(`Loaded "${history[idx].songTitle?.orig || 'Song'}" from history.`);
       }

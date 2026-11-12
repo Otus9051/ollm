@@ -8,7 +8,11 @@ import re
 import urllib.request
 import urllib.error
 import urllib.parse
-from config import GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, is_groq_model, is_openrouter_model
+from config import (
+    GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, GEMINI_THINKING_LEVEL,
+    is_groq_model, is_openrouter_model
+)
+from services.prompts import SYSTEM_PROMPT
 
 try:
     import json_repair
@@ -64,6 +68,80 @@ def repair_and_parse_json(raw_text: str) -> dict:
     return parsed
 
 
+# Request fields that not every OpenAI-compatible server accepts. If a request
+# is rejected with HTTP 400 they are dropped and the request is retried once.
+OPTIONAL_PAYLOAD_KEYS = ('response_format', 'stream_options', 'reasoning', 'reasoning_effort')
+
+
+def _chat_messages(prompt: str) -> list:
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": prompt}
+    ]
+
+
+def _iter_sse_json(resp):
+    """Yields each decoded JSON object from an SSE response body."""
+    for line_bytes in resp:
+        line_str = line_bytes.decode('utf-8', errors='ignore').strip()
+        if not line_str.startswith('data:'):
+            continue
+        body = line_str[5:].strip()
+        if not body or body == '[DONE]':
+            continue
+        try:
+            yield json.loads(body)
+        except ValueError:
+            continue
+
+
+def _stream_openai_compatible(url: str, headers: dict, payload: dict, label: str, timeout: int = 90):
+    """
+    Streams chat-completion chunks from any OpenAI-compatible endpoint.
+    Yields chunk / usage / status / reset / done / error events.
+    """
+    attempts = [payload]
+    if any(k in payload for k in OPTIONAL_PAYLOAD_KEYS):
+        attempts.append({k: v for k, v in payload.items() if k not in OPTIONAL_PAYLOAD_KEYS})
+
+    for attempt_no, body in enumerate(attempts):
+        is_last = attempt_no == len(attempts) - 1
+        req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), headers=headers)
+        full_text = ""
+        usage = None
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                for chunk_data in _iter_sse_json(resp):
+                    if isinstance(chunk_data.get('usage'), dict):
+                        usage = chunk_data['usage']
+                    choices = chunk_data.get('choices') or [{}]
+                    content_piece = (choices[0].get('delta') or {}).get('content') or ''
+                    if content_piece:
+                        full_text += content_piece
+                        yield {"type": "chunk", "text": content_piece}
+            if usage:
+                details = usage.get('completion_tokens_details') or {}
+                yield {
+                    "type": "usage",
+                    "promptTokens": usage.get('prompt_tokens') or 0,
+                    "completionTokens": usage.get('completion_tokens') or 0,
+                    "thinkingTokens": details.get('reasoning_tokens') or 0,
+                    "totalTokens": usage.get('total_tokens') or 0
+                }
+            yield {"type": "done", "full_text": full_text}
+            return
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode('utf-8', errors='ignore')
+            if e.code == 400 and not is_last and not full_text:
+                yield {"type": "status", "message": f"{label} rejected optional request settings, retrying with a basic request..."}
+                continue
+            yield {"type": "error", "message": f"{label} HTTP {e.code}: {err_body}"}
+            return
+        except Exception as e:
+            yield {"type": "error", "message": f"{label} error ({url}): {str(e)}"}
+            return
+
+
 def stream_custom_provider(endpoint: str, model_name: str, api_key: str, prompt: str):
     """Streams SSE chunks from custom OpenAI-compatible or local Ollama/LM Studio endpoints."""
     target_url = endpoint
@@ -80,134 +158,83 @@ def stream_custom_provider(endpoint: str, model_name: str, api_key: str, prompt:
     if api_key:
         headers['Authorization'] = f"Bearer {api_key}"
 
-    c_payload = {
+    payload = {
         "model": model_name or "llama3.2",
-        "messages": [
-            {
-                "role": "system",
-                "content": 'You are a pure JSON API backend for linguistics translation. Your response MUST begin immediately with the character "{" and contain only valid JSON. Do not output any conversational monologue, markdown backticks, or preamble.'
-            },
-            {"role": "user", "content": prompt}
-        ],
+        "messages": _chat_messages(prompt),
         "stream": True,
-        "temperature": 0.1
+        "temperature": 0.1,
+        "stream_options": {"include_usage": True}
     }
-
-    req = urllib.request.Request(
-        target_url,
-        data=json.dumps(c_payload).encode('utf-8'),
-        headers=headers
-    )
-    full_text = ""
-    try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            for line_bytes in resp:
-                line_str = line_bytes.decode('utf-8', errors='ignore').strip()
-                if line_str.startswith('data:') and not line_str.endswith('[DONE]'):
-                    chunk_data = json.loads(line_str[5:].strip())
-                    delta = chunk_data.get('choices', [{}])[0].get('delta', {})
-                    content_piece = delta.get('content', '')
-                    if content_piece:
-                        full_text += content_piece
-                        yield {"type": "chunk", "text": content_piece}
-        yield {"type": "done", "full_text": full_text}
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode('utf-8', errors='ignore')
-        yield {"type": "error", "message": f"Custom Provider HTTP {e.code}: {err_body}"}
-    except Exception as e:
-        yield {"type": "error", "message": f"Custom Provider connection error ({target_url}): {str(e)}"}
+    yield from _stream_openai_compatible(target_url, headers, payload, "Custom Provider")
 
 
 def stream_openrouter(model: str, api_key: str, prompt: str):
     """Streams SSE chunks from OpenRouter API."""
-    or_url = 'https://openrouter.ai/api/v1/chat/completions'
-    or_payload = {
+    payload = {
         "model": model if is_openrouter_model(model) else "nvidia/nemotron-3-super-120b-a12b:free",
-        "messages": [
-            {
-                "role": "system",
-                "content": 'You are a pure JSON API backend for linguistics translation. Your response MUST begin immediately with the character "{" and contain only valid JSON. Do not output any conversational monologue, markdown backticks, or preamble.'
-            },
-            {"role": "user", "content": prompt}
-        ],
+        "messages": _chat_messages(prompt),
         "response_format": {"type": "json_object"},
         "temperature": 0.1,
-        "max_tokens": 4000,
-        "stream": True
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        # Keep reasoning models from spending the output budget on thinking.
+        "reasoning": {"effort": "low"}
     }
-    req = urllib.request.Request(
-        or_url,
-        data=json.dumps(or_payload).encode('utf-8'),
-        headers={
-            'Authorization': f'Bearer {api_key}',
-            'Content-Type': 'application/json',
-            'HTTP-Referer': 'http://127.0.0.1:5000',
-            'X-Title': "OLLM - Otus' Languages Learned from Music"
-        }
+    headers = {
+        'Authorization': f'Bearer {api_key}',
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'http://127.0.0.1:5000',
+        'X-Title': "OLLM - Otus' Languages Learned from Music"
+    }
+    yield from _stream_openai_compatible(
+        'https://openrouter.ai/api/v1/chat/completions', headers, payload, "OpenRouter"
     )
-    full_text = ""
-    try:
-        with urllib.request.urlopen(req, timeout=75) as resp:
-            for line_bytes in resp:
-                line_str = line_bytes.decode('utf-8', errors='ignore').strip()
-                if line_str.startswith('data:') and not line_str.endswith('[DONE]'):
-                    chunk_data = json.loads(line_str[5:].strip())
-                    delta = chunk_data.get('choices', [{}])[0].get('delta', {})
-                    content_piece = delta.get('content', '')
-                    if content_piece:
-                        full_text += content_piece
-                        yield {"type": "chunk", "text": content_piece}
-        yield {"type": "done", "full_text": full_text}
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode('utf-8', errors='ignore')
-        yield {"type": "error", "message": f"OpenRouter HTTP {e.code}: {err_body}"}
-    except Exception as e:
-        yield {"type": "error", "message": f"OpenRouter error: {str(e)}"}
 
 
 def stream_groq(model: str, api_key: str, prompt: str):
     """Streams SSE chunks from Groq API."""
-    groq_url = 'https://api.groq.com/openai/v1/chat/completions'
-    groq_payload = {
+    payload = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": "You are a master Russian literary translator. Output ONLY a valid JSON object matching the requested schema."},
-            {"role": "user", "content": prompt}
-        ],
+        "messages": _chat_messages(prompt),
+        "response_format": {"type": "json_object"},
         "temperature": 0.2,
-        "max_tokens": 2500,
-        "stream": True
+        "stream": True,
+        "stream_options": {"include_usage": True}
     }
-    req = urllib.request.Request(
-        groq_url,
-        data=json.dumps(groq_payload).encode('utf-8'),
-        headers={
-            'Authorization': f'Bearer {api_key}',
-            'Content-Type': 'application/json',
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-        }
+    if model.startswith('openai/gpt-oss'):
+        payload["reasoning_effort"] = "low"
+    headers = {
+        'Authorization': f'Bearer {api_key}',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    }
+    yield from _stream_openai_compatible(
+        'https://api.groq.com/openai/v1/chat/completions', headers, payload, "Groq"
     )
-    full_text = ""
-    try:
-        with urllib.request.urlopen(req, timeout=70) as resp:
-            for line_bytes in resp:
-                line_str = line_bytes.decode('utf-8', errors='ignore').strip()
-                if line_str.startswith('data:') and not line_str.endswith('[DONE]'):
-                    chunk_data = json.loads(line_str[5:].strip())
-                    delta = chunk_data.get('choices', [{}])[0].get('delta', {})
-                    content_piece = delta.get('content', '')
-                    if content_piece:
-                        full_text += content_piece
-                        yield {"type": "chunk", "text": content_piece}
-        yield {"type": "done", "full_text": full_text}
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode('utf-8', errors='ignore')
-        yield {"type": "error", "message": f"Groq HTTP {e.code}: {err_body}"}
-    except Exception as e:
-        yield {"type": "error", "message": f"Groq error: {str(e)}"}
 
 
-def stream_gemini(model: str, api_key: str, prompt: str):
+def _gemini_generation_configs(response_schema: dict | None) -> list:
+    """
+    Generation configs from most to least featureful. A model that rejects one
+    with HTTP 400 (older models without schema or thinking controls) is retried
+    with the next.
+    """
+    base = {"responseMimeType": "application/json", "temperature": 0.2}
+    configs = []
+    with_schema = dict(base, responseSchema=response_schema) if response_schema else None
+    thinking = {"thinkingConfig": {"thinkingLevel": GEMINI_THINKING_LEVEL}} if GEMINI_THINKING_LEVEL else None
+
+    if with_schema and thinking:
+        configs.append(dict(with_schema, **thinking))
+    if with_schema:
+        configs.append(with_schema)
+    if thinking:
+        configs.append(dict(base, **thinking))
+    configs.append(base)
+    return configs
+
+
+def stream_gemini(model: str, api_key: str, prompt: str, response_schema: dict | None = None):
     """Streams SSE chunks from Google Gemini API with fallback cascade."""
     if not api_key:
         yield {"type": "error", "message": "GEMINI_API_KEY is not set in environment or .env file."}
@@ -216,50 +243,70 @@ def stream_gemini(model: str, api_key: str, prompt: str):
     gemini_models = [model, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.7-flash']
     seen = set()
     chosen_gemini = [m for m in gemini_models if not (m in seen or seen.add(m))]
+    configs = _gemini_generation_configs(response_schema)
+    config_idx = 0
     last_gemini_error = ""
-    full_text = ""
-    success = False
 
     for current_model in chosen_gemini:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{current_model}:streamGenerateContent?alt=sse&key={api_key}"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}
-        }
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{current_model}:streamGenerateContent?alt=sse"
 
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode('utf-8'),
-            headers={"Content-Type": "application/json"}
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=80) as resp:
-                for line_bytes in resp:
-                    line_str = line_bytes.decode('utf-8', errors='ignore').strip()
-                    if line_str.startswith('data:'):
-                        data_chunk = json.loads(line_str[5:].strip())
-                        candidates = data_chunk.get('candidates', [])
-                        if candidates:
-                            text_part = candidates[0].get('content', {}).get('parts', [{}])[0].get('text', '')
-                            if text_part:
+        while True:
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": configs[config_idx]
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode('utf-8'),
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key}
+            )
+            # Reset per attempt so a failed partial stream never leaks into the next one.
+            full_text = ""
+            usage = None
+            try:
+                with urllib.request.urlopen(req, timeout=80) as resp:
+                    for data_chunk in _iter_sse_json(resp):
+                        if isinstance(data_chunk.get('usageMetadata'), dict):
+                            usage = data_chunk['usageMetadata']
+                        candidates = data_chunk.get('candidates') or []
+                        if not candidates:
+                            continue
+                        for part in (candidates[0].get('content') or {}).get('parts') or []:
+                            text_part = part.get('text') or ''
+                            if text_part and not part.get('thought'):
                                 full_text += text_part
                                 yield {"type": "chunk", "text": text_part}
-                success = True
-                break
-        except urllib.error.HTTPError as he:
-            err_body = he.read().decode('utf-8', errors='ignore')
-            last_gemini_error = f"{current_model} (HTTP {he.code}): {err_body}"
-            yield {"type": "status", "message": f"Fallback from {current_model} (HTTP {he.code})..."}
-            continue
-        except Exception as loop_e:
-            last_gemini_error = f"{current_model} error: {loop_e}"
-            yield {"type": "status", "message": f"Fallback to next model ({loop_e})..."}
-            continue
+                if usage:
+                    yield {
+                        "type": "usage",
+                        "promptTokens": usage.get('promptTokenCount') or 0,
+                        "completionTokens": usage.get('candidatesTokenCount') or 0,
+                        "thinkingTokens": usage.get('thoughtsTokenCount') or 0,
+                        "totalTokens": usage.get('totalTokenCount') or 0
+                    }
+                yield {"type": "done", "full_text": full_text}
+                return
+            except urllib.error.HTTPError as he:
+                err_body = he.read().decode('utf-8', errors='ignore')
+                last_gemini_error = f"{current_model} (HTTP {he.code}): {err_body}"
+                if he.code in (401, 403) or 'API_KEY_INVALID' in err_body or 'API key not valid' in err_body:
+                    yield {"type": "error", "message": f"Gemini rejected the API key. {last_gemini_error}"}
+                    return
+                if he.code == 400 and config_idx < len(configs) - 1:
+                    config_idx += 1
+                    yield {"type": "status", "message": f"{current_model} rejected optional settings, retrying with a simpler request..."}
+                    continue
+                yield {"type": "status", "message": f"Fallback from {current_model} (HTTP {he.code})..."}
+            except Exception as loop_e:
+                last_gemini_error = f"{current_model} error: {loop_e}"
+                yield {"type": "status", "message": f"Fallback to next model ({loop_e})..."}
 
-    if success:
-        yield {"type": "done", "full_text": full_text}
-    else:
-        yield {"type": "error", "message": last_gemini_error or "Failed to stream response from Gemini models."}
+            if full_text:
+                # Tell the client to throw away what this failed attempt already streamed.
+                yield {"type": "reset"}
+            break
+
+    yield {"type": "error", "message": last_gemini_error or "Failed to stream response from Gemini models."}
 
 
 def test_custom_provider(endpoint: str, api_key: str, model_name: str) -> dict:

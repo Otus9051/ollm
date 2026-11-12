@@ -34,10 +34,12 @@ OPENROUTER_API_KEY=your_openrouter_api_key_here
 
 ### 4. Run Application
 
-#### Development Mode (Flask Dev Server with Live Reload)
+#### Development Mode (Flask Dev Server)
 ```bash
-python3 app.py
+python3 app.py           # add --debug for live reload
 ```
+
+The server binds to `127.0.0.1` by default. To reach it from other devices set `OLLM_HOST=0.0.0.0` (or `--host 0.0.0.0`) — anyone who can reach the port can spend your API keys, so only do this on a network you trust. `--debug` is refused on non-loopback hosts.
 
 Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
 ---
@@ -65,9 +67,12 @@ Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
 - **gTTS Fallback**: Automatic fail-safe audio generation if Edge TTS is unavailable.
 
 ### 3. ⚡ Repeat Compression & Token Optimization
-- **Intelligent Deduplication**: Automatically detects consecutive repeating lines (e.g. 4 identical chorus lines) and compresses them into `(x4)`.
-- Reconstructs repeated lines during rendering, reducing API token usage and streaming latency by up to **40%**.
-- Includes a live **Total Token Counter** and deduplication badge in the top header.
+- **Line IDs instead of echoes**: Lyrics are numbered server-side and the model answers per line ID, so it never spends output tokens retyping the lyrics.
+- **Whole-song deduplication**: Every distinct line is translated once. Consecutive repeats collapse into `×N`, and a chorus sung three times is sent and translated a single time, then rebuilt locally.
+- **No paying for discarded work**: For Russian, grammar tags, lemmas, and the case glossary come from `pymorphy3`, so the model is only asked for glosses.
+- **Schema-constrained output**: Gemini requests use a `responseSchema` and a capped thinking level (`GEMINI_THINKING_LEVEL`, default `low`).
+- **Real token counts**: The header counter shows the provider's reported prompt / output / thinking tokens once a run finishes.
+- **Local result cache**: Finished translations are stored in `.cache/translations`; re-running the same song with the same settings costs nothing. Use **Regenerate** to force a fresh run, or set `TRANSLATION_CACHE=0` to disable.
 
 ### 4. 🤖 Multi-Provider & Custom Model Support
 - **Google Gemini**: Gemini 3.5 Flash Lite (*Default, lightning-fast, recommended*), Gemini 3.1 Flash Lite, Gemini 3.7 Flash, Gemini 3 Flash Preview.
@@ -110,7 +115,7 @@ python3 app.py --server waitress --port 5000 --threads 8
 python3 app.py --server gunicorn --port 5000 --workers 4 --threads 4
 
 # Or run directly with gunicorn command
-gunicorn -w 4 --threads 4 -b 0.0.0.0:5000 app:app
+gunicorn -w 4 --threads 4 -b 127.0.0.1:5000 app:app
 ```
 
 #### View All CLI Options
@@ -142,8 +147,10 @@ translate/
 ├── server.py               # Production WSGI runners (Waitress & Gunicorn) & CLI argument dispatcher
 ├── services/
 │   ├── search.py           # Multi-source grounding engine (Wikipedia + DuckDuckGo)
-│   ├── morphology.py       # pymorphy3 morphology, repeat compression, & case glossaries
-│   ├── prompts.py          # Multilingual system prompt templates & section builders
+│   ├── lyrics.py           # Stanza splitting, line IDs, repeat deduplication, & result rehydration
+│   ├── cache.py            # On-disk cache of finished translations
+│   ├── morphology.py       # pymorphy3 morphology, vocabulary, & case glossaries
+│   ├── prompts.py          # Prompt template, Gemini response schema, & section label examples
 │   ├── providers.py        # LLM streaming clients (Gemini, Groq, OpenRouter, Custom/Ollama)
 │   ├── tts.py              # Neural audio studio (Edge TTS & gTTS) with caching
 │   ├── dictionary.py       # Wiktionary academic word inspector service

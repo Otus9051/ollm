@@ -17,6 +17,10 @@ except Exception:
     morph_analyzer = None
 
 
+# Leading / trailing non-word characters (punctuation, quotes) around a token
+EDGE_PUNCT = re.compile(r'^[^\w]+|[^\w]+$')
+
+
 def has_morphology_analyzer() -> bool:
     return bool(morph_analyzer)
 
@@ -53,55 +57,6 @@ def local_annotate_line(line_text: str):
             'trans': p.normal_form
         })
     return tokens
-
-
-def normalize_for_repeat(line: str) -> str:
-    cleaned = line.strip()
-    cleaned = re.sub(r'^[«\"\(]+|[»\"\)]+$', '', cleaned).strip().lower()
-    return cleaned
-
-
-def compress_repeated_lines_and_blocks(lyrics_text: str):
-    """Compresses consecutive identical lines into (xN) format."""
-    lines = lyrics_text.splitlines()
-    compressed = []
-    i = 0
-    total_saved = 0
-
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        if not stripped or stripped.startswith('['):
-            compressed.append(line)
-            i += 1
-            continue
-
-        norm = normalize_for_repeat(stripped)
-        count = 1
-        j = i + 1
-        while j < len(lines):
-            next_line = lines[j].strip()
-            if not next_line or next_line.startswith('['):
-                break
-            if normalize_for_repeat(next_line) == norm:
-                count += 1
-                j += 1
-            else:
-                break
-
-        if count > 1:
-            clean_repr = stripped
-            if clean_repr.startswith('(') and clean_repr.endswith(')'):
-                clean_repr = clean_repr[1:-1].strip()
-            compressed.append(f"{clean_repr} (x{count})")
-            total_saved += (count - 1)
-            i = j
-        else:
-            compressed.append(line)
-            i += 1
-
-    return '\n'.join(compressed), total_saved
 
 
 def readable_grammar(tag):
@@ -146,6 +101,12 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
                         w_lemma = str(item.get('lemma', '')).strip() or w_orig
                     else:
                         continue
+
+                    # Models often leave punctuation attached ("меня,"); it breaks
+                    # morphological parsing, dictionary lookup, and vocabulary matching.
+                    w_orig = EDGE_PUNCT.sub('', w_orig)
+                    w_lemma = EDGE_PUNCT.sub('', w_lemma)
+                    w_en = w_en.strip(' ,.;:!?…')
 
                     if not w_orig:
                         continue

@@ -12,9 +12,11 @@ export_bp = Blueprint('export', __name__)
 @export_bp.route('/api/export-html', methods=['POST'])
 def export_html_endpoint():
     req_data = request.get_json() or {}
-    title_orig = req_data.get('songTitle', {}).get('orig', 'Lyric Breakdown')
-    title_en = req_data.get('songTitle', {}).get('en', '')
-    artist_orig = req_data.get('artist', {}).get('orig', '')
+    song_title = req_data.get('songTitle') if isinstance(req_data.get('songTitle'), dict) else {}
+    artist = req_data.get('artist') if isinstance(req_data.get('artist'), dict) else {}
+    title_orig = str(song_title.get('orig') or 'Lyric Breakdown')
+    title_en = str(song_title.get('en') or '')
+    artist_orig = str(artist.get('orig') or '')
     sections = req_data.get('sections', [])
     case_glossary = req_data.get('caseGlossary', [])
     cultural_context = req_data.get('culturalContext', '')

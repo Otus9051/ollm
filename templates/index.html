@@ -41,7 +41,7 @@
     <h1 id="mainTitleHeading">OLLM <span style="font-weight:400; font-size:1.55rem; color:var(--text-bright); opacity:0.9;">— Otus' Languages Learned from Music</span></h1>
     <div class="sub" id="mainSubHeading">
       <span>Scholarly interlinear lyric glosses // <strong id="sourceLangTag">Russian</strong> → romanized → word-for-word → natural</span>
-      <span class="token-live-counter" id="liveTotalTokensBadge" title="Estimated live prompt + completion tokens">
+      <span class="token-live-counter" id="liveTotalTokensBadge" title="Estimated prompt + completion tokens (replaced by the provider's real count when the run finishes)">
         🪙 Total Tokens: <strong id="headerTokenCount">0</strong>
       </span>
     </div>
@@ -54,7 +54,7 @@
     <div class="meta-grid">
       <div class="field-group">
         <label for="songTitleInput">Song Title (Optional)</label>
-        <input type="text" id="songTitleInput" class="field-input" placeholder="e.g. Здравствуй" value="Здравствуй">
+        <input type="text" id="songTitleInput" class="field-input" placeholder="e.g. Здравствуй" value="">
       </div>
       <div class="field-group">
         <label for="artistInput">Artist (Optional)</label>
@@ -262,6 +262,10 @@
         <div class="sub" id="resultSubtitle">Subtitle breakdown</div>
       </div>
       <div class="export-toolbar">
+        <button class="btn-icon" id="btnRegenerate" title="This result came from the local cache. Click to translate again with the model." style="display:none;">
+          <span>↻</span>
+          <span>Regenerate</span>
+        </button>
         <button class="btn-icon" id="btnExportHtml" title="Export self-contained standalone HTML like solntse_translation.html">
           <span>💾</span>
           <span>Export Standalone HTML</span>

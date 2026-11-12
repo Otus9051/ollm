@@ -4,6 +4,12 @@ Generates self-contained, publication-styled interactive HTML editions.
 """
 
 import re
+import html
+
+
+def _esc(value) -> str:
+    """Escapes model- or user-supplied text before it is placed in the exported page."""
+    return html.escape(str(value if value is not None else ''))
 
 
 def build_standalone_html(
@@ -15,34 +21,49 @@ def build_standalone_html(
     cultural_context: str = '',
     theme: str = 'dark'
 ) -> str:
-    sections = sections or []
-    case_glossary = case_glossary or []
+    sections = sections if isinstance(sections, list) else []
+    case_glossary = case_glossary if isinstance(case_glossary, list) else []
+
+    # Raw values are kept only for logic; everything interpolated below is escaped.
+    title_orig = _esc(title_orig)
+    title_en = _esc(title_en)
+    artist_orig = _esc(artist_orig)
 
     full_title = f"{title_orig}" + (f" — «{title_en}»" if title_en else "")
     sub_title = f"{artist_orig} // line-by-line translation breakdown // original → romanized → word-for-word → natural" if artist_orig else "line-by-line translation breakdown // original → romanized → word-for-word → natural"
 
     sections_html = []
     for sec in sections:
-        sec_label = sec.get('sectionLabel', 'Section')
+        if not isinstance(sec, dict):
+            continue
+        sec_label = _esc(sec.get('sectionLabel') or 'Section')
         is_chorus_sec = sec.get('sectionType') == 'chorus' or sec.get('isChorus', False) or re.search(r'припев|chorus', sec_label, re.I)
         sec_class = "section-label chorus" if is_chorus_sec else "section-label"
 
         lines_html = []
         for line in sec.get('lines', []):
-            orig_text = line.get('ru', '') or line.get('orig', '')
-            rom_text = line.get('rom', '')
-            trans_text = line.get('translation', '')
-            note_text = line.get('note', '')
-            rep_count = line.get('repeatCount', 1)
+            if not isinstance(line, dict):
+                continue
+            orig_text = _esc(line.get('ru') or line.get('orig'))
+            rom_text = _esc(line.get('rom'))
+            trans_text = _esc(line.get('translation'))
+            note_text = _esc(line.get('note'))
+            try:
+                rep_count = int(line.get('repeatCount') or 1)
+            except (TypeError, ValueError):
+                rep_count = 1
             is_chorus_line = line.get('isChorus', False) or is_chorus_sec
             line_class = "line-block chorus-line" if is_chorus_line else "line-block"
 
-            rep_badge = f'<span style="background:rgba(201,169,110,0.18); color:#c9a96e; font-family:monospace; font-size:0.75rem; padding:1px 5px; border-radius:3px; margin-left:6px;">×{rep_count}</span>' if rep_count and rep_count > 1 else ''
+            rep_badge = f'<span style="background:rgba(201,169,110,0.18); color:#c9a96e; font-family:monospace; font-size:0.75rem; padding:1px 5px; border-radius:3px; margin-left:6px;">×{rep_count}</span>' if rep_count > 1 else ''
 
             wfw_pairs = []
-            for token in line.get('wfw', []):
-                tok_orig = token.get('orig', '')
-                tok_trans = token.get('grammar', '') or token.get('trans', '')
+            for token in line.get('wfw') or []:
+                if not isinstance(token, dict):
+                    continue
+                tok_orig = _esc(token.get('orig'))
+                # 'trans' is "gloss [grammar]"; fall back to the bare gloss, then the grammar tag.
+                tok_trans = _esc(token.get('trans') or token.get('gloss') or token.get('grammar'))
                 wfw_pairs.append(f'<span class="word-pair"><span class="orig">{tok_orig}</span> {tok_trans}</span>')
 
             wfw_html = "\n    ".join(wfw_pairs)
@@ -63,13 +84,16 @@ def build_standalone_html(
 
     glossary_lines = []
     for item in case_glossary:
-        c_name = item.get('case', '')
-        c_usage = item.get('usage', '')
-        c_ex = item.get('example', '')
+        if not isinstance(item, dict):
+            continue
+        c_name = _esc(item.get('case'))
+        c_usage = _esc(item.get('usage'))
+        c_ex = _esc(item.get('example'))
         glossary_lines.append(f"<p>// <strong>{c_name}</strong> = {c_usage}" + (f" (e.g. {c_ex})" if c_ex else "") + "</p>")
 
     if cultural_context:
-        glossary_lines.insert(0, f"<p class='context-p'><strong>// Cultural & Poetic Context:</strong> {cultural_context}</p>")
+        context_html = _esc(cultural_context).replace('\n', '<br>')
+        glossary_lines.insert(0, f"<p class='context-p'><strong>// Cultural &amp; Poetic Context:</strong> {context_html}</p>")
 
     glossary_html = "\n  ".join(glossary_lines)
 

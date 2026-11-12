@@ -12,9 +12,21 @@ GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
 GROQ_API_KEY = os.getenv('GROQ_API_KEY')
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 
+# Gemini thinking effort ('minimal', 'low', 'medium', 'high'). Thinking is billed as
+# output tokens; set to an empty string to leave the model's default untouched.
+GEMINI_THINKING_LEVEL = os.getenv('GEMINI_THINKING_LEVEL', 'low').strip().lower()
+
+# Server-side translation cache (set TRANSLATION_CACHE=0 to disable)
+CACHE_ENABLED = os.getenv('TRANSLATION_CACHE', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+CACHE_DIR = os.getenv('TRANSLATION_CACHE_DIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache', 'translations'))
+CACHE_MAX_ENTRIES = int(os.getenv('TRANSLATION_CACHE_MAX', 200))
+
 # Server defaults
 DEFAULT_PORT = int(os.getenv('PORT', 5000))
-DEFAULT_HOST = os.getenv('HOST', '0.0.0.0')
+# Loopback by default: the app holds API keys and can call arbitrary provider URLs,
+# so exposing it to the network must be an explicit choice (HOST=0.0.0.0 or --host).
+# Read from OLLM_HOST rather than HOST: shells such as zsh export HOST as the machine's hostname.
+DEFAULT_HOST = os.getenv('OLLM_HOST', '127.0.0.1')
 DEFAULT_THREADS = int(os.getenv('THREADS', 8))
 DEFAULT_WORKERS = int(os.getenv('WORKERS', 4))
 SERVER_MODE = os.getenv('SERVER_MODE', os.getenv('ENV', 'development'))

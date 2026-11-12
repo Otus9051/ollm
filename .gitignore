@@ -39,6 +39,9 @@ share/python-wheels/
 a.txt
 *.tmp
 
+# Server-side translation cache
+.cache/
+
 # IDE & OS
 .DS_Store
 .idea/

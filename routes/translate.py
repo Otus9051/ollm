@@ -6,8 +6,10 @@ import json
 from flask import Blueprint, request, jsonify, Response, stream_with_context
 from config import GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, is_openrouter_model, is_groq_model
 from services.search import assemble_research_dossier
-from services.morphology import compress_repeated_lines_and_blocks, enrich_with_local_morphology
-from services.prompts import build_lean_prompt
+from services.morphology import enrich_with_local_morphology, has_morphology_analyzer
+from services.lyrics import prepare_lyrics, format_lyrics_for_prompt, rehydrate
+from services.prompts import build_lean_prompt, build_response_schema, PROMPT_VERSION
+from services.cache import make_cache_key, cache_get, cache_put
 from services.providers import (
     stream_custom_provider,
     stream_openrouter,
@@ -33,6 +35,10 @@ def test_provider_endpoint():
     return jsonify(result), status_code
 
 
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
+
+
 @translate_bp.route('/api/translate-stream', methods=['POST'])
 def translate_stream():
     """Unified SSE streaming translation endpoint for Custom Providers, Ollama, OpenRouter, Groq, and Gemini."""
@@ -46,104 +52,154 @@ def translate_stream():
     if not lyrics:
         return jsonify({"error": "Please provide lyrics."}), 400
 
-    # 1. Local Pre-Processing: Compression
-    disable_compression = req_data.get('disableCompression', False)
-    if disable_compression:
-        compressed_lyrics, lines_saved = lyrics, 0
-    else:
-        compressed_lyrics, lines_saved = compress_repeated_lines_and_blocks(lyrics)
+    # 1. Local Pre-Processing: stanza split, line IDs, and repeat deduplication
+    disable_compression = bool(req_data.get('disableCompression', False))
+    plan = prepare_lyrics(lyrics, dedupe=not disable_compression)
+    if not plan.stanzas:
+        return jsonify({"error": "Please provide lyrics."}), 400
+    lines_saved = plan.lines_saved
 
-    enable_context = req_data.get('enableCulturalContext', True)
-    use_wiki = req_data.get('useWikipedia', True)
-    use_ddg = req_data.get('useDdg', True)
+    enable_context = bool(req_data.get('enableCulturalContext', True))
+    use_wiki = bool(req_data.get('useWikipedia', True))
+    use_ddg = bool(req_data.get('useDdg', True))
+    force_refresh = bool(req_data.get('forceRefresh', False))
 
     custom_endpoint = req_data.get('customEndpoint', '').strip()
     custom_api_key = req_data.get('customApiKey', '').strip()
     custom_model = req_data.get('customModel', '').strip()
 
-    is_custom_provider = bool(custom_endpoint) or model in ['ollama_local', 'lmstudio_local', 'custom_endpoint']
+    is_custom_provider = model in ['ollama_local', 'lmstudio_local', 'custom_endpoint']
+
+    # Grammar tags, lemmas, and the case glossary come from pymorphy3 for Russian,
+    # so the model is not asked (or billed) for them.
+    local_morphology = language.lower() in ('russian', 'ru') and has_morphology_analyzer()
+
+    cache_key = make_cache_key(
+        v=PROMPT_VERSION,
+        lyrics=lyrics,
+        title=song_title,
+        artist=artist,
+        language=language,
+        model=model,
+        custom=[custom_endpoint, custom_model] if is_custom_provider else None,
+        dedupe=not disable_compression,
+        context=enable_context,
+        wiki=enable_context and use_wiki,
+        ddg=enable_context and use_ddg,
+        local_morphology=local_morphology
+    )
 
     def generate_events():
+        if not force_refresh:
+            cached = cache_get(cache_key)
+            if cached:
+                cached['_cached'] = True
+                yield _sse({'type': 'status', 'message': 'Loaded from the local translation cache (no tokens used).'})
+                yield _sse({'type': 'complete', 'data': cached})
+                return
+
         # Research Grounding Phase
         research_dossier = ""
         if enable_context:
             if use_wiki or use_ddg:
                 sources_str = "Wikipedia & DuckDuckGo" if (use_wiki and use_ddg) else ("Wikipedia" if use_wiki else "DuckDuckGo")
-                yield f"data: {json.dumps({'type': 'status', 'message': f'Researching historical & cultural background on {sources_str}...' })}\n\n"
+                yield _sse({'type': 'status', 'message': f'Researching historical & cultural background on {sources_str}...'})
                 try:
                     research_dossier = assemble_research_dossier(artist, song_title, lyrics, language, use_wiki=use_wiki, use_ddg=use_ddg)
                 except Exception as r_err:
                     print(f"! Research dossier error: {r_err}")
             else:
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Synthesizing cultural context with deep parametric AI knowledge...' })}\n\n"
+                yield _sse({'type': 'status', 'message': 'Synthesizing cultural context with deep parametric AI knowledge...'})
         else:
-            yield f"data: {json.dumps({'type': 'status', 'message': 'Cultural context generation disabled by user.' })}\n\n"
+            yield _sse({'type': 'status', 'message': 'Cultural context generation disabled by user.'})
 
         prompt = build_lean_prompt(
-            compressed_lyrics,
+            format_lyrics_for_prompt(plan),
             song_title,
             artist,
             language,
             research_dossier=research_dossier,
-            enable_cultural_context=enable_context
+            enable_cultural_context=enable_context,
+            local_morphology=local_morphology,
+            stanza_count=len(plan.stanzas)
         )
 
         model_display = custom_model if (is_custom_provider and custom_model) else model
-        msg = f'Calling {model_display}...' if disable_compression else f'Deduplication: saved {lines_saved} duplicate lines. Calling {model_display}...'
-        yield f"data: {json.dumps({'type': 'status', 'message': msg})}\n\n"
-
-        full_text = ""
-        error_encountered = False
+        if lines_saved:
+            msg = f'Deduplication: {plan.unique_count} unique lines sent instead of {plan.total_lines}. Calling {model_display}...'
+        else:
+            msg = f'Calling {model_display}...'
+        yield _sse({'type': 'status', 'message': msg})
 
         # Select stream generator
         if is_custom_provider:
             endpoint = custom_endpoint
             c_model = custom_model
             if model == 'ollama_local':
-                endpoint = endpoint or 'http://localhost:11434/v1'
+                endpoint = 'http://localhost:11434/v1'
                 c_model = c_model or 'llama3.2'
             elif model == 'lmstudio_local':
-                endpoint = endpoint or 'http://localhost:1234/v1'
+                endpoint = 'http://localhost:1234/v1'
                 c_model = c_model or 'local-model'
 
+            if not endpoint:
+                yield _sse({'type': 'error', 'message': 'No custom endpoint configured. Open the Custom Provider settings and set a Base URL.'})
+                return
             generator = stream_custom_provider(endpoint, c_model, custom_api_key, prompt)
         elif (is_openrouter_model(model) or (not GEMINI_API_KEY and not GROQ_API_KEY and OPENROUTER_API_KEY)) and OPENROUTER_API_KEY:
             generator = stream_openrouter(model, OPENROUTER_API_KEY, prompt)
         elif is_groq_model(model) and GROQ_API_KEY:
             generator = stream_groq(model, GROQ_API_KEY, prompt)
         else:
-            generator = stream_gemini(model, GEMINI_API_KEY, prompt)
+            schema = build_response_schema(enable_cultural_context=enable_context, local_morphology=local_morphology)
+            generator = stream_gemini(model, GEMINI_API_KEY, prompt, response_schema=schema)
 
+        full_text = ""
+        usage = None
         for event in generator:
             e_type = event.get('type')
-            if e_type == 'chunk':
-                yield f"data: {json.dumps(event)}\n\n"
-            elif e_type == 'status':
-                yield f"data: {json.dumps(event)}\n\n"
+            if e_type in ('chunk', 'status', 'reset'):
+                yield _sse(event)
+            elif e_type == 'usage':
+                usage = {k: v for k, v in event.items() if k != 'type'}
+                yield _sse(event)
             elif e_type == 'done':
                 full_text = event.get('full_text', '')
             elif e_type == 'error':
-                yield f"data: {json.dumps(event)}\n\n"
-                error_encountered = True
+                yield _sse(event)
                 return
 
-        if full_text and not error_encountered:
-            try:
-                parsed = repair_and_parse_json(full_text)
-                parsed['_linesSaved'] = lines_saved
-                if song_title:
-                    parsed.setdefault('songTitle', {})['orig'] = song_title
-                if artist:
-                    parsed.setdefault('artist', {})['orig'] = artist
+        if not full_text:
+            yield _sse({'type': 'error', 'message': 'Failed to stream response from model. Please verify API keys or select another model.'})
+            return
 
-                # Local Morphology & Grammar Enrichment
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Annotating local morphology & case glossary with pymorphy3...'})}\n\n"
-                enriched = enrich_with_local_morphology(parsed, language)
+        try:
+            parsed = repair_and_parse_json(full_text)
+            parsed = rehydrate(parsed, plan)
+            parsed['_linesSaved'] = lines_saved
+            parsed['language'] = language
+            if usage:
+                parsed['_usage'] = usage
+            if not isinstance(parsed.get('songTitle'), dict):
+                parsed['songTitle'] = {}
+            if not isinstance(parsed.get('artist'), dict):
+                parsed['artist'] = {}
+            if song_title:
+                parsed['songTitle']['orig'] = song_title
+            if artist:
+                parsed['artist']['orig'] = artist
 
-                yield f"data: {json.dumps({'type': 'complete', 'data': enriched})}\n\n"
-            except Exception as e:
-                yield f"data: {json.dumps({'type': 'error', 'message': f'JSON parsing error: {e}', 'raw': full_text[:400]})}\n\n"
-        elif not error_encountered:
-            yield f"data: {json.dumps({'type': 'error', 'message': 'Failed to stream response from model. Please verify API keys or select another model.'})}\n\n"
+            # Local Morphology & Grammar Enrichment
+            if local_morphology:
+                yield _sse({'type': 'status', 'message': 'Annotating local morphology & case glossary with pymorphy3...'})
+            enriched = enrich_with_local_morphology(parsed, language)
+
+            # Incomplete results (e.g. truncated output) are shown but never cached.
+            if not enriched.get('_missingLines'):
+                cache_put(cache_key, enriched)
+
+            yield _sse({'type': 'complete', 'data': enriched})
+        except Exception as e:
+            yield _sse({'type': 'error', 'message': f'JSON parsing error: {e}', 'raw': full_text[:400]})
 
     return Response(stream_with_context(generate_events()), mimetype='text/event-stream')

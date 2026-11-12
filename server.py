@@ -137,8 +137,7 @@ def main(app):
     parser.add_argument(
         '--debug',
         action='store_true',
-        default=None,
-        help='Enable Flask debug mode (only applies to development server)'
+        help='Enable Flask debug mode with live reload (development server, loopback host only)'
     )
 
     args = parser.parse_args()
@@ -171,8 +170,12 @@ def main(app):
     elif server_choice == 'gunicorn':
         run_gunicorn(app, host=args.host, port=args.port, workers=args.workers, threads=args.threads)
     else:
-        debug_mode = True if args.debug is None else args.debug
+        debug_mode = bool(args.debug)
+        if debug_mode and args.host not in ('127.0.0.1', 'localhost', '::1'):
+            print("[Error] Refusing to start the Flask debugger on a non-loopback host: it allows")
+            print("        remote code execution. Drop --debug, or use --host 127.0.0.1.")
+            sys.exit(1)
         print_startup_banner()
-        print(f"Starting OLLM (Otus' Languages Learned from Music) on http://127.0.0.1:{args.port} (Development mode)")
-        print("Tip: Run with --prod or --server=waitress for a production WSGI server.")
+        print(f"Starting OLLM (Otus' Languages Learned from Music) on http://{args.host}:{args.port} (Development mode)")
+        print("Tip: Add --debug for live reload, or --prod for a production WSGI server.")
         app.run(host=args.host, port=args.port, debug=debug_mode)
