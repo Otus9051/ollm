@@ -434,13 +434,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       if (data.found) {
         lyricsInput.value = data.lyrics;
-        if (data.transliterated) {
-          // Found under its native spelling: use that for the translation and research too.
-          if (data.title) songTitleInput.value = data.title;
-          if (data.artist) artistInput.value = data.artist;
-        } else if (!artist && data.artist) {
-          artistInput.value = data.artist;
-        }
+        // Use the names the lyrics were found under (not what was typed) from here on:
+        // they go to the translation, the research, and the saved history entry.
+        if (data.title) songTitleInput.value = data.title;
+        if (data.artist) artistInput.value = data.artist;
         updateCompressionStats();
         updateLiveTokenCount();
         showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} on ${data.source || 'LRCLIB'} — check it is the right song.`);
