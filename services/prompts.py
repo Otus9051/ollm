@@ -5,7 +5,9 @@ Prompt generation and locale formatting for OLLM.
 
 def get_locale_section_examples(language: str) -> str:
     lang = language.lower()
-    if 'russ' in lang or 'ukrai' in lang:
+    if 'ukrai' in lang:
+        return "[Інтро], [Куплет 1], [Приспів], [Куплет 2], [Бридж], [Аутро]"
+    elif 'russ' in lang:
         return "[Интро], [Куплет 1], [Припев], [Куплет 2], [Бридж], [Аутро]"
     elif 'span' in lang:
         return "[Intro], [Verso 1], [Estribillo], [Verso 2], [Puente], [Outro]"
@@ -28,7 +30,7 @@ def get_locale_section_examples(language: str) -> str:
 
 
 # Bump when the prompt or output format changes so cached results are invalidated.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '
@@ -44,16 +46,21 @@ def build_lean_prompt(
     language: str,
     research_dossier: str = "",
     enable_cultural_context: bool = True,
-    local_morphology: bool = False,
+    tokens_local: bool = False,
+    morph_local: bool = False,
+    rom_from_model: bool = True,
+    grammar_notes: bool = True,
     stanza_count: int = 0
 ) -> str:
     """
     Builds the translation prompt.
 
     numbered_lyrics comes from services.lyrics.format_lyrics_for_prompt: the model
-    answers per line ID and never echoes lyric text. With local_morphology on
-    (Russian + pymorphy3), grammar tags, lemmas, and the grammar glossary are
-    produced locally, so the model is not asked for them.
+    answers per line ID and never echoes lyric text. The flags mirror
+    services.linguistics.Profile and remove from the request whatever is
+    produced locally: word splitting (tokens_local), grammar tags and lemmas
+    (morph_local), romanization (rom_from_model), and the grammar glossary
+    (grammar_notes).
     """
     section_examples = get_locale_section_examples(language)
 
@@ -64,32 +71,43 @@ def build_lean_prompt(
     if not artist:
         artist_fields = '"orig": "artist name, or empty string if unknown", ' + artist_fields
 
-    if local_morphology:
-        wfw_shape = '["word", "English gloss"]'
-        wfw_rule = ('"wfw": one [word, English gloss] pair per word of the line, in order. '
-                    'word is copied exactly as written in the lyrics, in the original script (never romanized).')
+    # Word-for-word field: who splits words and who tags them depends on the language.
+    if tokens_local and morph_local:
+        words_field = '"g": ["English gloss"]'
+        words_rule = ('"g": the English glosses for the line\'s words: exactly one string per word listed after "⇒", '
+                      'in the same order. Never merge, split, skip, or reorder words; gloss a particle or function word by its role.')
+    elif tokens_local:
+        words_field = '"g": [["English gloss", "grammar", "lemma"]]'
+        words_rule = ('"g": exactly one [English gloss, grammar, lemma] entry per word listed after "⇒", in the same order. '
+                      'Never merge, split, skip, or reorder words. grammar is a short morphology / part-of-speech tag '
+                      '(e.g. "verb past 1sg", "noun dat", "particle"); lemma is the dictionary base form in the original script.')
     else:
-        wfw_shape = '["word", "English gloss", "grammar", "lemma"]'
-        wfw_rule = ('"wfw": one [word, English gloss, grammar, lemma] entry per word of the line, in order. '
-                    'word is copied exactly as written in the lyrics, in the original script (never romanized); grammar is a short morphology / part-of-speech tag (e.g. "verb past 1sg", "noun dat", "particle"); '
-                    'lemma is the dictionary base form in the original script.')
+        words_field = '"wfw": [["word", "English gloss", "grammar", "lemma"]]'
+        words_rule = ('"wfw": one [word, English gloss, grammar, lemma] entry per word of the line, in order. '
+                      'word is copied exactly as written in the lyrics, in the original script (never romanized); grammar is a short morphology / part-of-speech tag (e.g. "verb past 1sg", "noun dat", "particle"); '
+                      'lemma is the dictionary base form in the original script.')
+
+    rom_field = '"rom": "string", ' if rom_from_model else ''
 
     schema_lines = [
         f'  "songTitle": {{{title_fields}}},',
         f'  "artist": {{{artist_fields}}},',
         '  "sections": [{"label": "string", "type": "verse|chorus|prechorus|bridge|intro|outro"}],',
-        f'  "lines": [{{"i": 1, "rom": "string", "wfw": [{wfw_shape}], "tr": "string", "note": "string"}}]',
+        f'  "lines": [{{"i": 1, {rom_field}{words_field}, "tr": "string", "note": "string"}}]',
     ]
     rules = [
         '"lines": exactly one entry per line ID, in ascending ID order. Never repeat an ID, and do not add a field holding the full original line.',
-        '"rom": Latin-script pronunciation guide for the whole line: Romaji for Japanese, Pinyin with tone marks for Chinese, Revised Romanization for Korean, and for other languages a transliteration with the stressed vowel of each word marked by an acute accent (e.g. "Nebésny paraplán").',
-        wfw_rule,
+    ]
+    if rom_from_model:
+        rules.append('"rom": Latin-script pronunciation guide for the whole line: Romaji for Japanese, Pinyin with tone marks for Chinese, Revised Romanization for Korean, and for other languages a transliteration with the stressed vowel of each word marked by an acute accent (e.g. "Nebésny paraplán").')
+    rules += [
+        words_rule,
         '"tr": natural, fluent, poetic English translation of the line.',
         '"note": include ONLY for a real idiom, double meaning, or metaphor worth explaining; otherwise omit the key.',
         f'"sections": exactly {stanza_count or "one"} entr{"y" if stanza_count == 1 else "ies"}, one per "## N" stanza in order, including stanzas that repeat earlier ones. Keep a given [label] verbatim; for a stanza without one, infer a label in {language}, in square brackets (e.g. {section_examples}).',
     ]
 
-    if not local_morphology:
+    if grammar_notes:
         schema_lines[-1] += ','
         schema_lines.append('  "grammarNotes": [{"feature": "string", "usage": "string", "example": "string"}]')
         rules.append('"grammarNotes": 2 to 5 key grammatical / morphological features seen in the lyrics (e.g. case endings, verb aspect, mood, particles, honorifics).')
@@ -103,6 +121,7 @@ def build_lean_prompt(
             'metaphors, recurring motifs, and emotional resonance of the lyrics.'
         )
 
+    words_hint = ' After "⇒" the line is split into its words, separated by "·".' if tokens_local else ''
     schema_block = '\n'.join(schema_lines)
     rules_block = '\n'.join(f'{n}. {rule}' for n, rule in enumerate(rules, 1))
     dossier_block = f"\n{research_dossier}\n" if research_dossier else ""
@@ -116,7 +135,7 @@ METADATA
 - Language: {language}
 
 LYRICS
-"## N" opens stanza N, followed by its [label] if one was given. Every line is prefixed "ID|". A bare "ID|" repeats the line already shown under that ID.
+"## N" opens stanza N, followed by its [label] if one was given. Every line is prefixed "ID|". A bare "ID|" repeats the line already shown under that ID.{words_hint}
 {numbered_lyrics}
 
 OUTPUT FORMAT
@@ -129,12 +148,60 @@ RULES
 {dossier_block}"""
 
 
+def build_repair_prompt(lines: list, language: str, morph_local: bool) -> str:
+    """
+    Follow-up prompt for lines whose gloss list did not match the word count.
+    lines is a list of (line_id, original_text, [words]). Here the model echoes
+    each word so the answer can be matched to the right word.
+    """
+    shape = '["word", "English gloss"]' if morph_local else '["word", "English gloss", "grammar", "lemma"]'
+    extra = '' if morph_local else (' grammar is a short morphology / part-of-speech tag; '
+                                    'lemma is the dictionary base form in the original script.')
+    listing = '\n'.join(f"{line_id}| {text} ⇒ {' · '.join(words)}" for line_id, text, words in lines)
+    return f"""Gloss these {language} lyric lines word by word. Output a single minified JSON object, nothing else.
+
+Each line is "ID| line ⇒ words separated by ·".
+{listing}
+
+OUTPUT FORMAT
+{{"lines": [{{"i": 1, "g": [{shape}]}}]}}
+
+RULES
+1. One entry per line ID.
+2. "g": one entry for every word listed after "⇒", in the same order, with the word copied exactly. Never merge or skip words; gloss a particle or function word by its role.{extra}
+"""
+
+
 def build_response_schema(
     enable_cultural_context: bool = True,
-    local_morphology: bool = False
+    tokens_local: bool = False,
+    morph_local: bool = False,
+    rom_from_model: bool = True,
+    grammar_notes: bool = True
 ) -> dict:
     """Gemini responseSchema matching build_lean_prompt's output format."""
     string = {"type": "STRING"}
+    string_list = {"type": "ARRAY", "items": string}
+
+    line_properties = {"i": {"type": "INTEGER"}}
+    line_order = ["i"]
+    if rom_from_model:
+        line_properties["rom"] = string
+        line_order.append("rom")
+    if tokens_local:
+        line_properties["g"] = {"type": "ARRAY", "items": string if morph_local else string_list}
+        line_order.append("g")
+    else:
+        line_properties["wfw"] = {"type": "ARRAY", "items": string_list}
+        line_order.append("wfw")
+    line_properties["tr"] = string
+    line_properties["note"] = string
+    line_schema = {
+        "type": "OBJECT",
+        "properties": line_properties,
+        "required": line_order + ["tr"],
+        "propertyOrdering": line_order + ["tr", "note"]
+    }
 
     properties = {
         "songTitle": {"type": "OBJECT", "properties": {"orig": string, "en": string, "rom": string}, "required": ["en", "rom"]},
@@ -151,25 +218,11 @@ def build_response_schema(
                 "propertyOrdering": ["label", "type"]
             }
         },
-        "lines": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": {
-                    "i": {"type": "INTEGER"},
-                    "rom": string,
-                    "wfw": {"type": "ARRAY", "items": {"type": "ARRAY", "items": string}},
-                    "tr": string,
-                    "note": string
-                },
-                "required": ["i", "rom", "wfw", "tr"],
-                "propertyOrdering": ["i", "rom", "wfw", "tr", "note"]
-            }
-        }
+        "lines": {"type": "ARRAY", "items": line_schema}
     }
     ordering = ["songTitle", "artist", "sections", "lines"]
 
-    if not local_morphology:
+    if grammar_notes:
         properties["grammarNotes"] = {
             "type": "ARRAY",
             "items": {

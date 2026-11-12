@@ -70,6 +70,8 @@ Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
 - **Line IDs instead of echoes**: Lyrics are numbered server-side and the model answers per line ID, so it never spends output tokens retyping the lyrics.
 - **Whole-song deduplication**: Every distinct line is translated once. Consecutive repeats collapse into `×N`, and a chorus sung three times is sent and translated a single time, then rebuilt locally.
 - **No paying for discarded work**: For Russian, grammar tags, lemmas, and the case glossary come from `pymorphy3`, so the model is only asked for glosses.
+- **Local word splitting**: The server splits each line into words and the model returns an ordered list of glosses instead of echoing every word. A line whose gloss count does not match gets one small automatic repair request.
+- **Local romanization where it is reliable**: Japanese romaji (SudachiPy + pykakasi) and Chinese pinyin (pypinyin) are generated locally; Latin-script languages (Spanish, French, German, Italian, Portuguese, Polish, Swedish) skip the pronunciation line entirely.
 - **Schema-constrained output**: Gemini requests use a `responseSchema` and a capped thinking level (`GEMINI_THINKING_LEVEL`, default `low`).
 - **Real token counts**: The header counter shows the provider's reported prompt / output / thinking tokens once a run finishes.
 - **Local result cache**: Finished translations are stored in `.cache/translations`; re-running the same song with the same settings costs nothing. Use **Regenerate** to force a fresh run, or set `TRANSLATION_CACHE=0` to disable.
@@ -122,6 +124,23 @@ gunicorn -w 4 --threads 4 -b 127.0.0.1:5000 app:app
 ```bash
 python3 app.py --help
 ```
+
+---
+
+## 🧩 What Runs Locally vs. on the Model
+
+Translation, word glosses, and notes always come from the model. The rest depends on the language:
+
+| Language | Word splitting | Grammar & lemmas | Pronunciation line |
+| :--- | :--- | :--- | :--- |
+| Russian | Local | Local (`pymorphy3`) | Model (stress marks) |
+| Japanese | Local (`SudachiPy`) | Local (`SudachiPy`) | Local (romaji) |
+| Chinese | Model | Model | Local (pinyin) |
+| Spanish, French, German, Italian, Portuguese, Polish, Swedish | Local | Model | None |
+| Ukrainian, Turkish, Korean, Arabic | Local | Model | Model |
+| Other | Model | Model | Model |
+
+The local tools are optional: if `SudachiPy`, `pykakasi`, or `pypinyin` is not installed, that language falls back to the model.
 
 ---
 

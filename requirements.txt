@@ -1,6 +1,10 @@
 flask>=3.0.0
 python-dotenv>=1.0.0
 pymorphy3>=2.0.1
+SudachiPy>=0.6.8          # Japanese word splitting, lemmas & readings (optional: falls back to the model)
+sudachidict-core>=20240109
+pykakasi>=2.2.1           # Japanese kana -> romaji
+pypinyin>=0.50.0          # Chinese pinyin
 edge-tts>=6.1.19
 gTTS>=2.5.0
 json-repair>=0.63.0

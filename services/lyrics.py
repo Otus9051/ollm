@@ -30,6 +30,9 @@ class LyricPlan:
     stanzas: list
     unique_count: int
     total_lines: int
+    # line_id -> word tokens from services.linguistics.tokenize_line. Empty when
+    # the model splits words itself (profile.tokens_local is False).
+    tokens: dict = field(default_factory=dict)
 
     @property
     def lines_saved(self) -> int:
@@ -46,12 +49,14 @@ def is_section_header(stripped: str) -> bool:
     return stripped.startswith('[') and stripped.endswith(']')
 
 
-def prepare_lyrics(lyrics_text: str, dedupe: bool = True) -> LyricPlan:
+def prepare_lyrics(lyrics_text: str, dedupe: bool = True, tokenizer=None) -> LyricPlan:
     """
     Splits lyrics into stanzas (separated by blank lines or [headers]) and
     assigns line IDs. With dedupe on, identical lines share one ID and
     consecutive identical lines collapse into a single item with a repeat count.
+    tokenizer, if given, is called once per distinct line to split it into words.
     """
+    tokens = {}
     stanzas = []
     current = None
     ids_by_norm = {}
@@ -93,9 +98,11 @@ def prepare_lyrics(lyrics_text: str, dedupe: bool = True) -> LyricPlan:
             next_id += 1
 
         current.items.append((line_id, stripped, 1))
+        if tokenizer and line_id not in tokens:
+            tokens[line_id] = tokenizer(stripped)
 
     stanzas = [s for s in stanzas if s.items]
-    return LyricPlan(stanzas=stanzas, unique_count=next_id - 1, total_lines=total_lines)
+    return LyricPlan(stanzas=stanzas, unique_count=next_id - 1, total_lines=total_lines, tokens=tokens)
 
 
 def format_lyrics_for_prompt(plan: LyricPlan) -> str:
@@ -109,8 +116,39 @@ def format_lyrics_for_prompt(plan: LyricPlan) -> str:
                 out.append(f"{line_id}|")
             else:
                 shown.add(line_id)
-                out.append(f"{line_id}| {text}")
+                words = plan.tokens.get(line_id)
+                if words:
+                    out.append(f"{line_id}| {text} ⇒ {' · '.join(t['orig'] for t in words)}")
+                else:
+                    out.append(f"{line_id}| {text}")
     return '\n'.join(out)
+
+
+def _build_wfw(entry: dict, words: list):
+    """
+    Pairs the model's ordered glosses ("g") with the server's own word tokens.
+    Returns (wfw, mismatched): wfw rows are [word, gloss, grammar, lemma].
+    A gloss list of the wrong length cannot be aligned safely, so its glosses
+    are dropped rather than attached to the wrong words.
+    """
+    glosses = entry.get('g')
+    if not isinstance(glosses, list):
+        glosses = []
+    mismatched = bool(entry) and len(glosses) != len(words)
+
+    wfw = []
+    for idx, word in enumerate(words):
+        gloss, grammar, lemma = '', word.get('grammar', ''), word.get('lemma', '')
+        item = glosses[idx] if (not mismatched and idx < len(glosses)) else None
+        if isinstance(item, (list, tuple)):
+            parts = [str(p or '').strip() for p in item]
+            gloss = parts[0] if parts else ''
+            grammar = grammar or (parts[1] if len(parts) > 1 else '')
+            lemma = lemma or (parts[2] if len(parts) > 2 else '')
+        elif item is not None:
+            gloss = str(item).strip()
+        wfw.append([word['orig'], gloss, grammar, lemma or word['orig']])
+    return wfw, mismatched
 
 
 def _coerce_id(value):
@@ -138,11 +176,74 @@ def _section_meta(model_sections, idx: int, stanza: Stanza):
     return label, sec_type
 
 
-def rehydrate(parsed: dict, plan: LyricPlan) -> dict:
+def _line_entries(parsed: dict) -> dict:
+    """Maps line ID -> the model's entry for it (first occurrence wins)."""
+    by_id = {}
+    raw_lines = parsed.get('lines')
+    for position, entry in enumerate(raw_lines if isinstance(raw_lines, list) else [], 1):
+        if not isinstance(entry, dict):
+            continue
+        line_id = _coerce_id(entry.get('i'))
+        if line_id is None:
+            line_id = position
+        by_id.setdefault(line_id, entry)
+    return by_id
+
+
+def find_gloss_mismatches(parsed: dict, plan: LyricPlan) -> list:
+    """IDs of lines whose gloss list length differs from the server's word count."""
+    by_id = _line_entries(parsed)
+    bad = []
+    for line_id, words in plan.tokens.items():
+        entry = by_id.get(line_id)
+        if entry is None or not words:
+            continue
+        glosses = entry.get('g')
+        if not isinstance(glosses, list) or len(glosses) != len(words):
+            bad.append(line_id)
+    return sorted(bad)
+
+
+def apply_gloss_repair(parsed: dict, plan: LyricPlan, repair: dict) -> None:
+    """
+    Merges a repair response (lines with "g": [[word, gloss, ...]]) into parsed.
+    Because the repair echoes each word, entries are matched to the server's
+    tokens by the word itself, so a merged or skipped word cannot shift the rest.
+    """
+    by_id = _line_entries(parsed)
+    for line_id, fixed in _line_entries(repair).items():
+        words = plan.tokens.get(line_id)
+        entry = by_id.get(line_id)
+        rows = fixed.get('g')
+        if not words or entry is None or not isinstance(rows, list):
+            continue
+        rows = [[str(p or '').strip() for p in r] for r in rows if isinstance(r, (list, tuple)) and r]
+
+        aligned = []
+        pointer = 0
+        positional = len(rows) == len(words)
+        for idx, word in enumerate(words):
+            match = None
+            if positional:
+                match = rows[idx]
+            else:
+                target = word['orig'].casefold()
+                for probe in range(pointer, len(rows)):
+                    if rows[probe][0].casefold() == target:
+                        match, pointer = rows[probe], probe + 1
+                        break
+            aligned.append(match[1:] if match and len(match) > 1 else [''])
+        entry['g'] = aligned
+
+
+def rehydrate(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
     """
     Rebuilds the full sections -> lines structure the rest of the app expects
     from the model's compact per-ID output. Sets parsed['_missingLines'] to the
-    number of line IDs the model failed to return (e.g. truncated output).
+    number of line IDs the model failed to return (e.g. truncated output) and
+    parsed['_glossMismatches'] to the number of lines whose gloss list did not
+    match the word count. romanizer(text, tokens), if given, supplies the
+    romanization locally instead of the model.
     """
     raw_lines = parsed.get('lines')
     model_sections = parsed.get('sections') if isinstance(parsed.get('sections'), list) else []
@@ -156,16 +257,10 @@ def rehydrate(parsed: dict, plan: LyricPlan) -> dict:
             return parsed
         raw_lines = []
 
-    by_id = {}
-    for position, entry in enumerate(raw_lines, 1):
-        if not isinstance(entry, dict):
-            continue
-        line_id = _coerce_id(entry.get('i'))
-        if line_id is None:
-            line_id = position
-        by_id.setdefault(line_id, entry)
+    by_id = _line_entries(parsed)
 
     missing = set()
+    mismatched_ids = set()
     sections = []
     meta_by_ids = {}
     for idx, stanza in enumerate(plan.stanzas):
@@ -184,11 +279,24 @@ def rehydrate(parsed: dict, plan: LyricPlan) -> dict:
             if entry is None:
                 missing.add(line_id)
                 entry = {}
-            wfw = entry.get('wfw')
+            words = plan.tokens.get(line_id)
+            if words:
+                wfw, mismatched = _build_wfw(entry, words)
+                if mismatched:
+                    mismatched_ids.add(line_id)
+            else:
+                wfw = entry.get('wfw')
+                wfw = [list(t) if isinstance(t, (list, tuple)) else t for t in wfw] if isinstance(wfw, list) else []
+
+            if romanizer:
+                rom = romanizer(text, words or [])
+            else:
+                rom = str(entry.get('rom') or '')
+
             lines.append({
                 'ru': text,
-                'rom': str(entry.get('rom') or ''),
-                'wfw': [list(t) if isinstance(t, (list, tuple)) else t for t in wfw] if isinstance(wfw, list) else [],
+                'rom': rom,
+                'wfw': wfw,
                 'translation': str(entry.get('tr') or entry.get('translation') or ''),
                 'note': str(entry.get('note') or ''),
                 'isChorus': is_chorus,
@@ -204,4 +312,5 @@ def rehydrate(parsed: dict, plan: LyricPlan) -> dict:
     parsed.pop('lines', None)
     parsed['sections'] = sections
     parsed['_missingLines'] = len(missing)
+    parsed['_glossMismatches'] = len(mismatched_ids - missing)
     return parsed

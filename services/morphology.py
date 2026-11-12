@@ -21,20 +21,28 @@ except Exception:
 EDGE_PUNCT = re.compile(r'^[^\w]+|[^\w]+$')
 
 
+def get_analyzer(language: str):
+    """Returns the pymorphy3 analyzer when the language is Russian, otherwise None."""
+    if (language or '').strip().lower() in ('russian', 'ru'):
+        return morph_analyzer
+    return None
+
+
 def has_morphology_analyzer() -> bool:
     return bool(morph_analyzer)
 
 
-def local_annotate_line(line_text: str):
-    """Parses a Russian line locally in <0.001s using pymorphy3."""
-    if not morph_analyzer:
+def local_annotate_line(line_text: str, analyzer=None):
+    """Parses a Russian line locally using pymorphy3."""
+    analyzer = analyzer or morph_analyzer
+    if not analyzer:
         words = line_text.split()
         return [{"orig": w, "lemma": w, "grammar": "word", "trans": w} for w in words]
 
     words = re.findall(r'[\w\-]+', line_text)
     tokens = []
     for w in words:
-        p = morph_analyzer.parse(w)[0]
+        p = analyzer.parse(w)[0]
         tag = p.tag
         parts = []
         if tag.POS in POS_MAP:
@@ -70,7 +78,7 @@ def readable_grammar(tag):
 
 def generate_local_linguistics(result_data: dict, language: str = "Russian"):
     """Generates Case/Grammar Glossary, Key Vocabulary (with English translation), and Flashcards for any language."""
-    is_russian = language.lower() in ["russian", "ru"]
+    analyzer = get_analyzer(language)
 
     # 1. Harvest English word glosses & morphology from all WFW tokens
     word_gloss_map = {}
@@ -111,8 +119,8 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
                     if not w_orig:
                         continue
 
-                    if is_russian and morph_analyzer:
-                        p = morph_analyzer.parse(w_orig)[0]
+                    if analyzer:
+                        p = analyzer.parse(w_orig)[0]
                         gtag = readable_grammar(p.tag)
                         gram_final = gtag or w_gram
                         enriched_wfw.append({
@@ -137,11 +145,11 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
                             word_gloss_map[w_lemma.lower()] = w_en
 
                 line['wfw'] = enriched_wfw
-            elif is_russian and morph_analyzer:
-                line['wfw'] = local_annotate_line(orig_text)
+            elif analyzer:
+                line['wfw'] = local_annotate_line(orig_text, analyzer)
 
     # 2. Extract Key Vocabulary & Flashcards
-    if is_russian and morph_analyzer:
+    if analyzer:
         case_examples = defaultdict(list)
         vocab_counts = Counter()
         lemma_info = {}
@@ -153,7 +161,7 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
                 for w in words:
                     if len(w) < 2:
                         continue
-                    p = morph_analyzer.parse(w)[0]
+                    p = analyzer.parse(w)[0]
                     case = p.tag.case
                     if case in CASE_DESCRIPTIONS:
                         case_examples[case].append(f'{w} (in "{orig_text}")')

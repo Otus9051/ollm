@@ -739,6 +739,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
                   if (result._missingLines) {
                     showToast(`Incomplete: the model returned no translation for ${result._missingLines} line(s). Output was likely cut off.`);
+                  } else if (result._glossMismatches) {
+                    showToast(`Translation complete, but word glosses could not be aligned for ${result._glossMismatches} line(s).`);
                   } else {
                     showToast(result._linesSaved ? `Complete! (${result._linesSaved} repeat lines translated once)` : 'Translation complete!');
                   }

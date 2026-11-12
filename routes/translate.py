@@ -6,9 +6,13 @@ import json
 from flask import Blueprint, request, jsonify, Response, stream_with_context
 from config import GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, is_openrouter_model, is_groq_model
 from services.search import assemble_research_dossier
-from services.morphology import enrich_with_local_morphology, has_morphology_analyzer
-from services.lyrics import prepare_lyrics, format_lyrics_for_prompt, rehydrate
-from services.prompts import build_lean_prompt, build_response_schema, PROMPT_VERSION
+from services.morphology import enrich_with_local_morphology, get_analyzer
+from services.linguistics import get_profile, tokenize_line, romanize_line
+from services.lyrics import (
+    prepare_lyrics, format_lyrics_for_prompt, rehydrate,
+    find_gloss_mismatches, apply_gloss_repair
+)
+from services.prompts import build_lean_prompt, build_repair_prompt, build_response_schema, PROMPT_VERSION
 from services.cache import make_cache_key, cache_get, cache_put
 from services.providers import (
     stream_custom_provider,
@@ -52,9 +56,18 @@ def translate_stream():
     if not lyrics:
         return jsonify({"error": "Please provide lyrics."}), 400
 
-    # 1. Local Pre-Processing: stanza split, line IDs, and repeat deduplication
+    # 1. Local Pre-Processing: stanza split, line IDs, repeat deduplication, and
+    #    (where the language allows it) local word splitting / morphology
+    profile = get_profile(language)
+    tokenizer = (lambda text: tokenize_line(text, language)) if profile.tokens_local else None
+    romanizer = None
+    if profile.romanization == 'local':
+        romanizer = lambda text, tokens: romanize_line(text, tokens, language)
+    elif profile.romanization == 'none':
+        romanizer = lambda text, tokens: ''
+
     disable_compression = bool(req_data.get('disableCompression', False))
-    plan = prepare_lyrics(lyrics, dedupe=not disable_compression)
+    plan = prepare_lyrics(lyrics, dedupe=not disable_compression, tokenizer=tokenizer)
     if not plan.stanzas:
         return jsonify({"error": "Please provide lyrics."}), 400
     lines_saved = plan.lines_saved
@@ -70,9 +83,13 @@ def translate_stream():
 
     is_custom_provider = model in ['ollama_local', 'lmstudio_local', 'custom_endpoint']
 
-    # Grammar tags, lemmas, and the case glossary come from pymorphy3 for Russian,
-    # so the model is not asked (or billed) for them.
-    local_morphology = language.lower() in ('russian', 'ru') and has_morphology_analyzer()
+    prompt_flags = dict(
+        enable_cultural_context=enable_context,
+        tokens_local=profile.tokens_local,
+        morph_local=profile.morph_local,
+        rom_from_model=profile.romanization == 'model',
+        grammar_notes=profile.grammar_notes
+    )
 
     cache_key = make_cache_key(
         v=PROMPT_VERSION,
@@ -86,7 +103,7 @@ def translate_stream():
         context=enable_context,
         wiki=enable_context and use_wiki,
         ddg=enable_context and use_ddg,
-        local_morphology=local_morphology
+        profile=profile.as_dict()
     )
 
     def generate_events():
@@ -119,9 +136,8 @@ def translate_stream():
             artist,
             language,
             research_dossier=research_dossier,
-            enable_cultural_context=enable_context,
-            local_morphology=local_morphology,
-            stanza_count=len(plan.stanzas)
+            stanza_count=len(plan.stanzas),
+            **prompt_flags
         )
 
         model_display = custom_model if (is_custom_provider and custom_model) else model
@@ -131,28 +147,30 @@ def translate_stream():
             msg = f'Calling {model_display}...'
         yield _sse({'type': 'status', 'message': msg})
 
-        # Select stream generator
-        if is_custom_provider:
-            endpoint = custom_endpoint
-            c_model = custom_model
-            if model == 'ollama_local':
-                endpoint = 'http://localhost:11434/v1'
-                c_model = c_model or 'llama3.2'
-            elif model == 'lmstudio_local':
-                endpoint = 'http://localhost:1234/v1'
-                c_model = c_model or 'local-model'
+        def open_stream(prompt_text, schema=None):
+            """Picks the provider for the selected model and returns its event generator (or an error string)."""
+            if is_custom_provider:
+                endpoint = custom_endpoint
+                c_model = custom_model
+                if model == 'ollama_local':
+                    endpoint = 'http://localhost:11434/v1'
+                    c_model = c_model or 'llama3.2'
+                elif model == 'lmstudio_local':
+                    endpoint = 'http://localhost:1234/v1'
+                    c_model = c_model or 'local-model'
+                if not endpoint:
+                    return None, 'No custom endpoint configured. Open the Custom Provider settings and set a Base URL.'
+                return stream_custom_provider(endpoint, c_model, custom_api_key, prompt_text), None
+            if (is_openrouter_model(model) or (not GEMINI_API_KEY and not GROQ_API_KEY and OPENROUTER_API_KEY)) and OPENROUTER_API_KEY:
+                return stream_openrouter(model, OPENROUTER_API_KEY, prompt_text), None
+            if is_groq_model(model) and GROQ_API_KEY:
+                return stream_groq(model, GROQ_API_KEY, prompt_text), None
+            return stream_gemini(model, GEMINI_API_KEY, prompt_text, response_schema=schema), None
 
-            if not endpoint:
-                yield _sse({'type': 'error', 'message': 'No custom endpoint configured. Open the Custom Provider settings and set a Base URL.'})
-                return
-            generator = stream_custom_provider(endpoint, c_model, custom_api_key, prompt)
-        elif (is_openrouter_model(model) or (not GEMINI_API_KEY and not GROQ_API_KEY and OPENROUTER_API_KEY)) and OPENROUTER_API_KEY:
-            generator = stream_openrouter(model, OPENROUTER_API_KEY, prompt)
-        elif is_groq_model(model) and GROQ_API_KEY:
-            generator = stream_groq(model, GROQ_API_KEY, prompt)
-        else:
-            schema = build_response_schema(enable_cultural_context=enable_context, local_morphology=local_morphology)
-            generator = stream_gemini(model, GEMINI_API_KEY, prompt, response_schema=schema)
+        generator, setup_error = open_stream(prompt, build_response_schema(**prompt_flags))
+        if setup_error:
+            yield _sse({'type': 'error', 'message': setup_error})
+            return
 
         full_text = ""
         usage = None
@@ -175,7 +193,36 @@ def translate_stream():
 
         try:
             parsed = repair_and_parse_json(full_text)
-            parsed = rehydrate(parsed, plan)
+
+            # Lines whose gloss count does not match the word count get one small
+            # follow-up request instead of being shown without glosses.
+            bad_ids = find_gloss_mismatches(parsed, plan)
+            if bad_ids:
+                yield _sse({'type': 'status', 'message': f'Re-aligning word glosses for {len(bad_ids)} line(s)...'})
+                texts = {line_id: text for stanza in plan.stanzas for line_id, text, _r in stanza.items}
+                repair_prompt = build_repair_prompt(
+                    [(i, texts[i], [t['orig'] for t in plan.tokens[i]]) for i in bad_ids],
+                    language,
+                    profile.morph_local
+                )
+                repair_stream, _err = open_stream(repair_prompt)
+                repair_text = ""
+                for event in repair_stream or []:
+                    if event.get('type') == 'done':
+                        repair_text = event.get('full_text', '')
+                    elif event.get('type') == 'usage':
+                        usage = usage or {}
+                        for key, value in event.items():
+                            if key != 'type':
+                                usage[key] = usage.get(key, 0) + value
+                        yield _sse(dict(usage, type='usage'))
+                if repair_text:
+                    try:
+                        apply_gloss_repair(parsed, plan, repair_and_parse_json(repair_text))
+                    except Exception as repair_err:
+                        print(f"! Gloss repair failed: {repair_err}")
+
+            parsed = rehydrate(parsed, plan, romanizer=romanizer)
             parsed['_linesSaved'] = lines_saved
             parsed['language'] = language
             if usage:
@@ -190,12 +237,12 @@ def translate_stream():
                 parsed['artist']['orig'] = artist
 
             # Local Morphology & Grammar Enrichment
-            if local_morphology:
+            if get_analyzer(language):
                 yield _sse({'type': 'status', 'message': 'Annotating local morphology & case glossary with pymorphy3...'})
             enriched = enrich_with_local_morphology(parsed, language)
 
             # Incomplete results (e.g. truncated output) are shown but never cached.
-            if not enriched.get('_missingLines'):
+            if not enriched.get('_missingLines') and not enriched.get('_glossMismatches'):
                 cache_put(cache_key, enriched)
 
             yield _sse({'type': 'complete', 'data': enriched})
