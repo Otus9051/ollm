@@ -94,6 +94,37 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentAbortController = null;
   let currentAudio = null;
 
+  // ---- Modal handling: focus moves into the dialog, Escape / backdrop close it,
+  // ---- and focus returns to whatever opened it.
+  const openModals = [];
+
+  function openModal(modalEl, focusEl) {
+    if (!modalEl) return;
+    if (!openModals.some(m => m.el === modalEl)) {
+      openModals.push({ el: modalEl, returnFocus: document.activeElement });
+    }
+    modalEl.style.display = 'flex';
+    const target = focusEl || modalEl.querySelector('button, input, select, textarea, [tabindex]');
+    if (target) target.focus();
+  }
+
+  function closeModal(modalEl) {
+    if (!modalEl) return;
+    modalEl.style.display = 'none';
+    const idx = openModals.findIndex(m => m.el === modalEl);
+    if (idx !== -1) {
+      const [entry] = openModals.splice(idx, 1);
+      if (entry.returnFocus && document.contains(entry.returnFocus)) entry.returnFocus.focus();
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openModals.length > 0) {
+      e.preventDefault();
+      closeModal(openModals[openModals.length - 1].el);
+    }
+  });
+
   function updateGroundingState() {
     const masterEnabled = chkCulturalContext ? chkCulturalContext.checked : true;
     const wikiEnabled = chkWikipediaGrounding ? chkWikipediaGrounding.checked : true;
@@ -472,13 +503,18 @@ document.addEventListener('DOMContentLoaded', () => {
     cfgModelName.value = localStorage.getItem('custom_provider_model') || 'llama3.2';
     cfgApiKey.value = localStorage.getItem('custom_provider_api_key') || '';
     if (cfgTestResult) cfgTestResult.style.display = 'none';
-    customProviderModal.style.display = 'flex';
+    openModal(customProviderModal, cfgBaseUrl);
   }
 
   function closeCustomProviderModal() {
-    if (customProviderModal) customProviderModal.style.display = 'none';
+    closeModal(customProviderModal);
   }
 
+  if (customProviderModal) {
+    customProviderModal.addEventListener('click', (e) => {
+      if (e.target === customProviderModal) closeCustomProviderModal();
+    });
+  }
   if (btnOpenCustomProviderModal) btnOpenCustomProviderModal.addEventListener('click', openCustomProviderModal);
   if (btnCloseCustomProviderModal) btnCloseCustomProviderModal.addEventListener('click', closeCustomProviderModal);
   if (btnCancelCustomProvider) btnCancelCustomProvider.addEventListener('click', closeCustomProviderModal);
@@ -839,7 +875,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const audioBtn = document.createElement('button');
     audioBtn.className = 'audio-btn';
+    audioBtn.type = 'button';
     audioBtn.title = 'Listen with Microsoft Neural Voice';
+    audioBtn.setAttribute('aria-label', `Listen to: ${origText}`);
     audioBtn.textContent = '🔊';
     audioBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -863,9 +901,10 @@ document.addEventListener('DOMContentLoaded', () => {
       wfwEl.className = 'wfw';
 
       wfwTokens.forEach(token => {
-        const pairEl = document.createElement('span');
+        const pairEl = document.createElement('button');
+        pairEl.type = 'button';
         pairEl.className = 'word-pair';
-        pairEl.title = 'Click for Wiktionary dictionary & morphology';
+        pairEl.title = 'Open dictionary & morphology';
 
         const origSpan = document.createElement('span');
         origSpan.className = 'orig';
@@ -1007,7 +1046,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <td class="lemma-cell">${escapeHtml(v.lemma || '—')}</td>
         <td><span class="pos-tag">${escapeHtml(v.pos || 'noun')}</span></td>
         <td>${escapeHtml(v.trans)} ${v.note ? `<small style="color:var(--muted)">(${escapeHtml(v.note)})</small>` : ''}</td>
-        <td><span class="level-badge">${escapeHtml(v.level || 'B1')}</span></td>
+        <td>${v.level ? `<span class="level-badge">${escapeHtml(v.level)}</span>` : '—'}</td>
       `;
       vocabTableBody.appendChild(row);
     });
@@ -1019,15 +1058,25 @@ document.addEventListener('DOMContentLoaded', () => {
       card.innerHTML = `
         <div>
           <div class="card-front">${escapeHtml(v.word)}</div>
-          <div class="card-pos">${escapeHtml(v.pos)} ${v.level ? `• [${escapeHtml(v.level)}]` : ''}</div>
+          <div class="card-pos">${escapeHtml(v.pos)} ${v.level ? `• ${escapeHtml(v.level)}` : ''}</div>
         </div>
         <div class="card-back">
           <div style="font-weight:600; color:var(--accent-warm);">${escapeHtml(v.trans)}</div>
           <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--accent-cool); margin-top:4px;">Base: ${escapeHtml(v.lemma || '—')}</div>
         </div>
       `;
-      card.addEventListener('click', () => {
-        card.classList.toggle('revealed');
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-pressed', 'false');
+      const flip = () => {
+        card.setAttribute('aria-pressed', String(card.classList.toggle('revealed')));
+      };
+      card.addEventListener('click', flip);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          flip();
+        }
       });
       flashcardsContainer.appendChild(card);
     });
@@ -1035,17 +1084,28 @@ document.addEventListener('DOMContentLoaded', () => {
     contextText.textContent = data.culturalContext || 'No additional cultural notes provided.';
   }
 
-  document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  const tabButtons = Array.from(document.querySelectorAll('.tab-btn'));
 
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-tab');
-      const targetPanel = document.getElementById(targetId);
-      if (targetPanel) {
-        targetPanel.classList.add('active');
-      }
+  function activateTab(btn, { focus = false } = {}) {
+    tabButtons.forEach(b => {
+      const isActive = b === btn;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
+      b.tabIndex = isActive ? 0 : -1;
+      const panel = document.getElementById(b.getAttribute('data-tab'));
+      if (panel) panel.classList.toggle('active', isActive);
+    });
+    if (focus) btn.focus();
+  }
+
+  tabButtons.forEach((btn, idx) => {
+    btn.tabIndex = btn.classList.contains('active') ? 0 : -1;
+    btn.addEventListener('click', () => activateTab(btn));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const step = e.key === 'ArrowRight' ? 1 : -1;
+      activateTab(tabButtons[(idx + step + tabButtons.length) % tabButtons.length], { focus: true });
     });
   });
 
@@ -1062,7 +1122,7 @@ document.addEventListener('DOMContentLoaded', () => {
     
     wikEntriesContainer.innerHTML = '<div class="wik-placeholder">Fetching dictionary definition...</div>';
     wikLoader.style.display = 'inline';
-    wordInspectorModal.style.display = 'flex';
+    openModal(wordInspectorModal, btnInspectorClose);
 
     const lookupWord = token.lemma || token.orig || '';
     try {
@@ -1087,14 +1147,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  btnInspectorClose.addEventListener('click', () => {
-    wordInspectorModal.style.display = 'none';
-  });
+  btnInspectorClose.addEventListener('click', () => closeModal(wordInspectorModal));
 
   wordInspectorModal.addEventListener('click', (e) => {
-    if (e.target === wordInspectorModal) {
-      wordInspectorModal.style.display = 'none';
-    }
+    if (e.target === wordInspectorModal) closeModal(wordInspectorModal);
   });
 
   btnInspSpeak.addEventListener('click', () => {
@@ -1234,35 +1290,134 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // 9. LOCAL HISTORY & TOAST
   // =========================================================================
-  function saveSongToHistory(data) {
+  const historyModal = document.getElementById('historyModal');
+  const historyList = document.getElementById('historyList');
+  const historyCount = document.getElementById('historyCount');
+  const btnCloseHistory = document.getElementById('btnCloseHistory');
+  const btnClearHistory = document.getElementById('btnClearHistory');
+  const HISTORY_KEY = 'lyric_history';
+  const HISTORY_MAX = 30;
+
+  function readHistory() {
     try {
-      const history = JSON.parse(localStorage.getItem('lyric_history') || '[]');
-      const title = data.songTitle?.orig || 'Untitled';
-      const filtered = history.filter(h => h.songTitle?.orig !== title);
-      filtered.unshift(data);
-      if (filtered.length > 20) filtered.pop();
-      localStorage.setItem('lyric_history', JSON.stringify(filtered));
+      const history = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+      return Array.isArray(history) ? history : [];
     } catch (e) {
-      console.warn('Could not save to history:', e);
+      return [];
     }
   }
 
-  btnHistory.addEventListener('click', () => {
-    const history = JSON.parse(localStorage.getItem('lyric_history') || '[]');
+  // Browser storage is small (about 5 MB): if it is full, drop the oldest entries until it fits.
+  function writeHistory(history) {
+    let entries = history.slice(0, HISTORY_MAX);
+    while (true) {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(entries));
+        return true;
+      } catch (e) {
+        if (entries.length <= 1) {
+          console.warn('Could not save to history:', e);
+          return false;
+        }
+        entries = entries.slice(0, -1);
+      }
+    }
+  }
+
+  function historyIdentity(entry) {
+    const title = (entry.songTitle?.orig || '').trim().toLowerCase();
+    if (!title) return null;   // untitled songs are never merged with each other
+    return `${title}|${(entry.artist?.orig || '').trim().toLowerCase()}|${(entry.language || '').toLowerCase()}`;
+  }
+
+  function saveSongToHistory(data) {
+    const entry = {
+      ...data,
+      _historyId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      _savedAt: new Date().toISOString()
+    };
+    const identity = historyIdentity(entry);
+    const others = readHistory().filter(h => !identity || historyIdentity(h) !== identity);
+    writeHistory([entry, ...others]);
+  }
+
+  function renderHistoryList() {
+    const history = readHistory();
+    historyList.innerHTML = '';
+    historyCount.textContent = history.length ? `${history.length} saved in this browser` : '';
+    btnClearHistory.style.display = history.length ? '' : 'none';
+
     if (history.length === 0) {
-      showToast('No saved translations yet.');
+      const empty = document.createElement('div');
+      empty.className = 'wik-placeholder';
+      empty.textContent = 'No saved translations yet. Finished translations are saved here automatically.';
+      historyList.appendChild(empty);
       return;
     }
-    const titles = history.map((h, i) => `${i + 1}. ${h.songTitle?.orig || 'Song'} (${h.artist?.orig || 'Unknown'})`).join('\n');
-    const pick = prompt(`Saved Song Translations:\n\n${titles}\n\nEnter the number of the song to load:`);
-    if (pick) {
-      const idx = parseInt(pick, 10) - 1;
-      if (history[idx]) {
-        currentBreakdownData = history[idx];
+
+    history.forEach((entry, idx) => {
+      const row = document.createElement('div');
+      row.className = 'history-row';
+
+      const loadBtn = document.createElement('button');
+      loadBtn.type = 'button';
+      loadBtn.className = 'history-load';
+
+      const title = document.createElement('span');
+      title.className = 'history-title';
+      const titleOrig = entry.songTitle?.orig || 'Untitled';
+      title.textContent = entry.songTitle?.en ? `${titleOrig} — ${entry.songTitle.en}` : titleOrig;
+
+      const meta = document.createElement('span');
+      meta.className = 'history-meta';
+      const savedAt = entry._savedAt ? new Date(entry._savedAt) : null;
+      meta.textContent = [
+        entry.artist?.orig,
+        entry.language,
+        savedAt && !isNaN(savedAt) ? savedAt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : null
+      ].filter(Boolean).join(' · ');
+
+      loadBtn.appendChild(title);
+      loadBtn.appendChild(meta);
+      loadBtn.addEventListener('click', () => {
+        currentBreakdownData = entry;
         if (btnRegenerate) btnRegenerate.style.display = 'none';
-        renderBreakdown(history[idx]);
-        showToast(`Loaded "${history[idx].songTitle?.orig || 'Song'}" from history.`);
-      }
+        closeModal(historyModal);
+        renderBreakdown(entry);
+        showToast(`Loaded "${titleOrig}" from history.`);
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'history-delete';
+      deleteBtn.textContent = '×';
+      deleteBtn.title = 'Delete this saved translation';
+      deleteBtn.setAttribute('aria-label', `Delete saved translation: ${titleOrig}`);
+      deleteBtn.addEventListener('click', () => {
+        const remaining = readHistory();
+        remaining.splice(idx, 1);
+        writeHistory(remaining);
+        renderHistoryList();
+      });
+
+      row.appendChild(loadBtn);
+      row.appendChild(deleteBtn);
+      historyList.appendChild(row);
+    });
+  }
+
+  btnHistory.addEventListener('click', () => {
+    renderHistoryList();
+    openModal(historyModal, btnCloseHistory);
+  });
+  btnCloseHistory.addEventListener('click', () => closeModal(historyModal));
+  historyModal.addEventListener('click', (e) => {
+    if (e.target === historyModal) closeModal(historyModal);
+  });
+  btnClearHistory.addEventListener('click', () => {
+    if (confirm('Delete all saved translations from this browser? This cannot be undone.')) {
+      writeHistory([]);
+      renderHistoryList();
     }
   });
 
@@ -1379,6 +1534,17 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   fetchDynamicModels();
-  fetch('/api/health');
+  const setupBanner = document.getElementById('setupBanner');
+  fetch('/api/health')
+    .then(res => res.json())
+    .then(health => {
+      if (!setupBanner) return;
+      const hasKey = health.hasGeminiKey || health.hasGroqKey || health.hasOpenRouterKey || health.hasNvidiaKey;
+      if (!hasKey) {
+        setupBanner.textContent = 'No API key is configured. Add GEMINI_API_KEY (or another provider key) to the .env file and restart the server — or pick a local model under "Custom Provider".';
+        setupBanner.style.display = 'block';
+      }
+    })
+    .catch(() => {});
   updateLiveTokenCount();
 });

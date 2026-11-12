@@ -5,6 +5,7 @@ SudachiPy>=0.6.8          # Japanese word splitting, lemmas & readings (optional
 sudachidict-core>=20240109
 pykakasi>=2.2.1           # Japanese kana -> romaji
 pypinyin>=0.50.0          # Chinese pinyin
+wordfreq>=3.1.0           # Word frequency data for picking the rarer vocabulary (optional)
 edge-tts>=6.1.19
 gTTS>=2.5.0
 json-repair>=0.63.0

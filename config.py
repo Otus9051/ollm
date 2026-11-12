@@ -56,9 +56,6 @@ NUMBER_MAP = {'sing': 'sg.', 'plur': 'pl.'}
 ASPECT_MAP = {'perf': 'pf.', 'impf': 'impf.'}
 TENSE_MAP = {'past': 'past', 'pres': 'pres.', 'futr': 'fut.'}
 
-POS_READABLE = {'NOUN': 'noun', 'ADJF': 'adj.', 'VERB': 'verb', 'INFN': 'inf.', 'ADVB': 'adv.', 'PREP': 'prep.'}
-CASE_READABLE = {'nomn': 'nom.', 'gent': 'gen.', 'datv': 'dat.', 'accs': 'acc.', 'ablt': 'instr.', 'loct': 'prep./loc.'}
-
 CASE_DESCRIPTIONS = {
     'nomn': ('Nominative (Именительный)', 'Subject of sentence or standalone noun naming the entity'),
     'gent': ('Genitive (Родительный)', 'Indicates possession, quantity, absence (с/без/из/после), or relationship'),

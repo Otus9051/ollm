@@ -1,251 +1,185 @@
 #!/usr/bin/env python3
 """
-Model Benchmark Suite for Literary Lyric Translation
-Benchmarks all acquired models across OpenRouter Free, Groq, and Gemini for:
-- Latency (Time to First Token / Total Time)
-- Throughput (Chars / Tokens per sec)
-- Stressed Romanization Accuracy
-- Poetic Translation Quality & JSON Validity
+Model benchmark for OLLM.
+
+Runs sample songs through the real /api/translate-stream pipeline (same prompt,
+schema, word alignment, and repair step as the app) for a set of models, and
+reports speed, token usage, and how reliably each model follows the format.
+
+Usage:
+    python3 benchmark_models.py                      # default model set, all sample songs
+    python3 benchmark_models.py --models gemini-3.5-flash-lite openai/gpt-oss-120b
+    python3 benchmark_models.py --songs ru --timeout 120 --out results.json
+
+Translation quality is not scored automatically: --out saves every model's
+full output so the translations can be compared side by side.
 """
 
-import os
-import re
 import json
 import time
-import urllib.request
-import urllib.error
-from dotenv import load_dotenv
+import argparse
+import threading
 
-load_dotenv()
+from app import app
+from config import GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY
 
-GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
-GROQ_API_KEY = os.getenv('GROQ_API_KEY')
-OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
+SAMPLE_SONGS = {
+    'ru': ('Russian', """[Куплет 1]
+Я иду по тихой улице домой
+Фонари горят над белою рекой
+Ветер шепчет мне знакомые слова
+И кружится от мороза голова
 
-SAMPLE_LYRIC = """[Куплет 1]
-Небесный параплан
-Пенопластовая боль
-Растаял лед, в руках занозы
-Прощенье на губах"""
+[Припев]
+Не забывай меня, зима
+Не забывай меня, зима
+Я вернусь, когда растает лёд
+«Сердце помнит всё и ждёт»
 
-def get_lean_prompt():
-    return f"""You are an expert Russian literary translator.
-Translate and romanize these lyric lines into valid JSON.
+[Куплет 2]
+В окнах гаснет свет, и город спит
+Только снег под сапогами скрипит
+Я письмо тебе не отправлял
+Потому что слов не подобрал
 
-METADATA:
-- Song Title: Здравствуй
-- Language: Russian
+[Припев]
+Не забывай меня, зима
+Не забывай меня, зима
+Я вернусь, когда растает лёд
+«Сердце помнит всё и ждёт»
+"""),
+    'es': ('Spanish', """Camino solo por la ciudad dormida
+Tu voz todavía me acompaña
 
-LYRICS:
-{SAMPLE_LYRIC}
+No me olvides, corazón
+No me olvides, corazón
 
-OUTPUT STRICTLY VALID JSON MATCHING:
-{{
-  "songTitle": {{ "orig": "Здравствуй", "en": "Hello", "rom": "Zdravstvuy" }},
-  "sections": [
-    {{
-      "sectionLabel": "[Куплет 1]",
-      "lines": [
-        {{
-          "ru": "Небесный параплан",
-          "rom": "Nebésny paraplán",
-          "translation": "Celestial paraglider",
-          "note": "urban metaphor"
-        }}
-      ]
-    }}
-  ]
-}}
-"""
+Aunque llueva no quiero paraguas
+Porque la lluvia esconde mis lágrimas
 
-def benchmark_openrouter(model_id: str):
-    if not OPENROUTER_API_KEY:
-        return {"status": "SKIP", "reason": "No OpenRouter key"}
-    
-    url = "https://openrouter.ai/api/v1/chat/completions"
+No me olvides, corazón
+No me olvides, corazón
+"""),
+}
+
+# (model id as the app uses it, required key)
+DEFAULT_MODELS = [
+    ('gemini-3.5-flash-lite', GEMINI_API_KEY),
+    ('gemini-3.1-flash-lite', GEMINI_API_KEY),
+    ('gemini-3.7-flash', GEMINI_API_KEY),
+    ('openai/gpt-oss-120b', GROQ_API_KEY),
+    ('openai/gpt-oss-20b', GROQ_API_KEY),
+    ('qwen/qwen3.6-27b', GROQ_API_KEY),
+    ('google/gemma-4-31b-it:free', OPENROUTER_API_KEY),
+    ('nvidia/nemotron-3-ultra-550b-a55b:free', OPENROUTER_API_KEY),
+    ('nvbuild:mistralai/mistral-large-4-1t-a52b', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-3-super-120b-a12b', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-3-ultra-550b-a55b', NVBUILD_API_KEY),
+    ('nvbuild:openai/gpt-oss-20b', NVBUILD_API_KEY),
+    ('nvbuild:moonshotai/kimi-k2.6', NVBUILD_API_KEY),
+]
+
+
+def run_once(model: str, language: str, lyrics: str, result: dict) -> None:
+    """Streams one translation and records timings, usage, and format reliability into result."""
     payload = {
-        "model": model_id,
-        "messages": [
-            {"role": "system", "content": "You are a Russian literary translator. Output ONLY a valid JSON object without markdown code fences."},
-            {"role": "user", "content": get_lean_prompt()}
-        ],
-        "temperature": 0.2,
-        "max_tokens": 2000,
-        "stream": True
+        'lyrics': lyrics, 'songTitle': '', 'artist': '', 'language': language, 'model': model,
+        'enableCulturalContext': False, 'useWikipedia': False, 'useDdg': False, 'forceRefresh': True
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode('utf-8'),
-        headers={
-            "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "http://127.0.0.1:5000",
-            "X-Title": "Benchmark"
-        }
-    )
-    
-    t0 = time.time()
-    ttft = None
-    full_text = ""
-    
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            for line in resp:
-                l = line.decode('utf-8', errors='ignore').strip()
-                if l.startswith('data:') and not l.endswith('[DONE]'):
-                    chunk = json.loads(l[5:])
-                    piece = chunk['choices'][0]['delta'].get('content', '')
-                    if piece:
-                        if ttft is None:
-                            ttft = time.time() - t0
-                        full_text += piece
-        
-        total_time = time.time() - t0
-        return parse_and_score(full_text, total_time, ttft, "OpenRouter Free")
-    except urllib.error.HTTPError as e:
-        return {"status": "FAIL", "reason": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"status": "FAIL", "reason": str(e)[:50]}
+    started = time.time()
+    response = app.test_client().post('/api/translate-stream', json=payload, buffered=False)
+    buffer = ''
+    for chunk in response.response:
+        buffer += chunk.decode('utf-8') if isinstance(chunk, bytes) else chunk
+        while '\n\n' in buffer:
+            block, buffer = buffer.split('\n\n', 1)
+            if not block.startswith('data:'):
+                continue
+            event = json.loads(block[5:])
+            kind = event.get('type')
+            elapsed = round(time.time() - started, 1)
+            if kind == 'line' and 'first_line_s' not in result:
+                result['first_line_s'] = elapsed
+            elif kind == 'usage':
+                result['usage'] = {k: v for k, v in event.items() if k != 'type'}
+            elif kind == 'status' and 'Re-aligning' in event.get('message', ''):
+                result['repair_lines'] = int(event['message'].split('for ')[1].split(' ')[0])
+            elif kind == 'status' and ('Fallback' in event.get('message', '') or 'rejected' in event.get('message', '')):
+                result.setdefault('notes', []).append(event['message'][:80])
+            elif kind == 'error':
+                result['error'] = event.get('message', '')[:200]
+            elif kind == 'complete':
+                data = event['data']
+                result['total_s'] = elapsed
+                result['missing_lines'] = data.get('_missingLines', 0)
+                result['unaligned_lines'] = data.get('_glossMismatches', 0)
+                result['output'] = data
+    result['finished'] = True
 
 
-def benchmark_groq(model_id: str):
-    if not GROQ_API_KEY:
-        return {"status": "SKIP", "reason": "No Groq key"}
-    
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    payload = {
-        "model": model_id,
-        "messages": [
-            {"role": "system", "content": "You are a Russian literary translator. Output ONLY a valid JSON object without markdown code fences."},
-            {"role": "user", "content": get_lean_prompt()}
-        ],
-        "temperature": 0.2,
-        "max_tokens": 2000,
-        "stream": True
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode('utf-8'),
-        headers={
-            "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0"
-        }
-    )
-    
-    t0 = time.time()
-    ttft = None
-    full_text = ""
-    
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            for line in resp:
-                l = line.decode('utf-8', errors='ignore').strip()
-                if l.startswith('data:') and not l.endswith('[DONE]'):
-                    chunk = json.loads(l[5:])
-                    piece = chunk['choices'][0]['delta'].get('content', '')
-                    if piece:
-                        if ttft is None:
-                            ttft = time.time() - t0
-                        full_text += piece
-        
-        total_time = time.time() - t0
-        return parse_and_score(full_text, total_time, ttft, "Groq")
-    except urllib.error.HTTPError as e:
-        return {"status": "FAIL", "reason": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"status": "FAIL", "reason": str(e)[:50]}
+def benchmark(models: list, songs: list, timeout: int) -> list:
+    rows = []
+    for model in models:
+        for song_key in songs:
+            language, lyrics = SAMPLE_SONGS[song_key]
+            result = {'model': model, 'song': song_key}
+            print(f"-> {model} [{song_key}] ...", flush=True)
+            worker = threading.Thread(target=run_once, args=(model, language, lyrics, result), daemon=True)
+            worker.start()
+            worker.join(timeout)
+            if not result.get('finished'):
+                result['error'] = f'timed out after {timeout}s'
+            rows.append(result)
+            print(f"   {summarize(result)}", flush=True)
+    return rows
 
 
-def parse_and_score(full_text: str, total_time: float, ttft: float, provider: str):
-    # 1. Clean thinking tags if present
-    cleaned = re.sub(r'<think>.*?</think>', '', full_text, flags=re.DOTALL).strip()
-    match = re.search(r'(\{.*\})', cleaned, re.DOTALL)
-    json_str = match.group(1) if match else cleaned
-
-    valid_json = False
-    has_stress_marks = False
-    lines_translated = 0
-    sample_trans = ""
-
-    try:
-        data = json.loads(json_str)
-        valid_json = True
-        sections = data.get('sections', [])
-        if sections:
-            lines = sections[0].get('lines', [])
-            lines_translated = len(lines)
-            if lines:
-                rom = lines[0].get('rom', '')
-                # Check for acute accent marks (é, á, ó, etc.)
-                has_stress_marks = bool(re.search(r'[áéíóúýÁÉÍÓÚÝ]', rom))
-                sample_trans = lines[0].get('translation', '')
-    except Exception:
-        pass
-
-    chars_per_sec = len(full_text) / total_time if total_time > 0 else 0
-
-    return {
-        "status": "PASS" if valid_json and lines_translated > 0 else "PARTIAL",
-        "provider": provider,
-        "total_time_s": round(total_time, 2),
-        "ttft_s": round(ttft or 0, 2),
-        "chars_per_sec": round(chars_per_sec, 1),
-        "valid_json": valid_json,
-        "has_stress_marks": has_stress_marks,
-        "lines_count": lines_translated,
-        "sample_translation": sample_trans[:50]
-    }
+def summarize(r: dict) -> str:
+    if r.get('error') and 'total_s' not in r:
+        return f"FAILED: {r['error']}"
+    usage = r.get('usage') or {}
+    return (f"first line {r.get('first_line_s', '-')}s, total {r.get('total_s', '-')}s, "
+            f"output {usage.get('completionTokens', '-')} tok (thinking {usage.get('thinkingTokens', '-')}), "
+            f"repaired {r.get('repair_lines', 0)}, unaligned {r.get('unaligned_lines', 0)}, missing {r.get('missing_lines', 0)}")
 
 
-def run_all_benchmarks():
-    print("=" * 70)
-    print(" ❦ LITERARY TRANSLATOR MODEL BENCHMARK SUITE")
-    print("=" * 70)
+def print_table(rows: list) -> None:
+    header = f"{'model':<46}{'song':<5}{'1st line':>9}{'total':>8}{'out tok':>9}{'think':>7}{'repair':>7}{'unalign':>8}{'missing':>8}  status"
+    print('\n' + header)
+    print('-' * len(header))
+    for r in rows:
+        usage = r.get('usage') or {}
+        failed = r.get('error') and 'total_s' not in r
+        cells = [
+            f"{r['model'][:45]:<46}", f"{r['song']:<5}",
+            f"{r.get('first_line_s', '-'):>9}", f"{r.get('total_s', '-'):>8}",
+            f"{usage.get('completionTokens', '-'):>9}", f"{usage.get('thinkingTokens', '-'):>7}",
+            f"{r.get('repair_lines', 0):>7}", f"{r.get('unaligned_lines', '-'):>8}", f"{r.get('missing_lines', '-'):>8}",
+            f"  {'FAILED: ' + r['error'][:70] if failed else 'ok'}"
+        ]
+        print(''.join(cells))
 
-    test_models = [
-        ("Groq", "openai/gpt-oss-20b"),
-        ("Groq", "qwen/qwen3.6-27b"),
-        ("Groq", "groq/compound"),
-        ("OpenRouter Free", "z-ai/glm-5.2:free"),
-        ("OpenRouter Free", "nvidia/nemotron-3-super-120b-a12b:free"),
-        ("OpenRouter Free", "liquid/lfm-2.5-2.6b:free"),
-    ]
 
-    results = []
+def main():
+    parser = argparse.ArgumentParser(description='Benchmark models on the real OLLM translation pipeline.')
+    parser.add_argument('--models', nargs='+', help='Model IDs as the app uses them (default: a cross-provider set for the keys you have)')
+    parser.add_argument('--songs', nargs='+', choices=sorted(SAMPLE_SONGS), default=sorted(SAMPLE_SONGS))
+    parser.add_argument('--timeout', type=int, default=150, help='Seconds to wait for one translation')
+    parser.add_argument('--out', help='Write full results, including every translation, to this JSON file')
+    args = parser.parse_args()
 
-    for provider, m_id in test_models:
-        print(f"\n▶ Benchmarking [{provider}] {m_id}...")
-        if provider == "Groq":
-            res = benchmark_groq(m_id)
-        else:
-            res = benchmark_openrouter(m_id)
-        
-        res["model_id"] = m_id
-        res["provider"] = provider
-        results.append(res)
-        
-        if res["status"] == "PASS":
-            print(f"  ✓ {res['total_time_s']}s (TTFT: {res['ttft_s']}s) | {res['chars_per_sec']} chars/s | Stressed: {'Yes' if res['has_stress_marks'] else 'No'}")
-            print(f"    Sample: \"{res['sample_translation']}\"")
-        else:
-            print(f"  ✗ {res.get('status')} - Reason: {res.get('reason', 'Invalid format')}")
-        
-        time.sleep(1) # slight pause between calls
+    models = args.models or [model for model, key in DEFAULT_MODELS if key]
+    if not models:
+        print('No API keys configured. Add at least one key to .env.')
+        return
 
-    print("\n" + "=" * 70)
-    print(" ✦ BENCHMARK LEADERBOARD (Ranked by Speed & Linguistic Quality)")
-    print("=" * 70)
-    
-    passed = [r for r in results if r["status"] == "PASS"]
-    passed.sort(key=lambda x: (not x["has_stress_marks"], x["total_time_s"]))
+    rows = benchmark(models, args.songs, args.timeout)
+    print_table(rows)
+    if args.out:
+        with open(args.out, 'w', encoding='utf-8') as fh:
+            json.dump(rows, fh, ensure_ascii=False, indent=1)
+        print(f"\nFull outputs written to {args.out}")
 
-    for idx, r in enumerate(passed, 1):
-        stress_badge = "★ Stressed Romanization" if r["has_stress_marks"] else "☆ Plain Romanization"
-        print(f"{idx}. [{r['provider']}] {r['model_id']}")
-        print(f"   ⏱ Latency: {r['total_time_s']}s (TTFT: {r['ttft_s']}s) | ⚡ {r['chars_per_sec']} chars/s | 📝 {stress_badge}")
-        print(f"   💬 Sample: \"{r['sample_translation']}\"")
-        print()
 
-if __name__ == "__main__":
-    run_all_benchmarks()
+if __name__ == '__main__':
+    main()

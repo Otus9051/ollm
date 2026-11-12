@@ -1368,3 +1368,222 @@ header.app-header .sub {
 @media (prefers-reduced-motion: reduce) {
   .line-block.pending::after { animation: none; }
 }
+
+/* Word tokens are real buttons (keyboard-focusable); keep the inline look */
+button.word-pair {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--accent-warm);
+  outline-offset: 2px;
+}
+
+/* Setup banner (e.g. no API key configured) */
+.setup-banner {
+  margin-bottom: 1.2rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid rgba(var(--accent-warm-rgb), 0.5);
+  border-radius: var(--radius);
+  background: rgba(var(--accent-warm-rgb), 0.1);
+  color: var(--text-bright);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+/* Saved translations (history) */
+.history-heading {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--accent-warm);
+  margin-bottom: 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.history-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+.history-load {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.55rem 0.8rem;
+  cursor: pointer;
+  color: var(--text-bright);
+  font: inherit;
+  transition: border-color 0.15s ease;
+}
+.history-load:hover {
+  border-color: var(--accent-warm);
+}
+.history-title {
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.history-delete {
+  width: 2.4rem;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.history-delete:hover {
+  color: #e06c75;
+  border-color: #e06c75;
+}
+.history-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 1rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border-subtle);
+}
+.history-count {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   SMALL SCREENS
+   ========================================================================== */
+@media (max-width: 680px) {
+  .app-container {
+    padding: 1.2rem 0.9rem 4rem;
+  }
+
+  .top-bar {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .top-actions {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  /* Icon-only buttons in the top bar; the label stays available to screen readers */
+  .top-actions .btn-icon span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .top-actions .btn-icon {
+    position: relative;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.95rem;
+  }
+
+  .song-title-group h2 {
+    font-size: 1.7rem;
+    overflow-wrap: anywhere;
+  }
+
+  .results-header {
+    flex-direction: column;
+  }
+
+  .export-toolbar .btn-icon {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .legend {
+    gap: 0.6rem 1rem;
+  }
+
+  .tab-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .tab-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Long glosses may wrap instead of pushing the page wider */
+  .word-pair {
+    white-space: normal;
+    flex-wrap: wrap;
+    padding: 5px 8px;
+  }
+
+  .word-inspector-modal {
+    padding: 0.6rem;
+  }
+
+  .inspector-card {
+    padding: 1.2rem;
+    max-height: 92vh;
+  }
+
+  .inspector-details-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .action-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .action-bar > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .model-badge {
+    flex-wrap: wrap;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .model-badge .field-select,
+  .model-badge input {
+    flex: 1 1 10rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .toast-msg {
+    left: 0.8rem;
+    right: 0.8rem;
+    bottom: 0.8rem;
+    max-width: none;
+  }
+}

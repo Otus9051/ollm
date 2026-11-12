@@ -29,8 +29,8 @@ def get_locale_section_examples(language: str) -> str:
         return "[Intro], [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]"
 
 
-# Bump when the prompt or output format changes so cached results are invalidated.
-PROMPT_VERSION = 3
+# Bump when the prompt, output format, or local enrichment changes so cached results are invalidated.
+PROMPT_VERSION = 4
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '

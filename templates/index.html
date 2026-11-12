@@ -47,6 +47,9 @@
     </div>
   </header>
 
+  <!-- Setup problems (e.g. no API key) reported by /api/health -->
+  <div class="setup-banner" id="setupBanner" role="status" style="display:none;"></div>
+
   <!-- WORKBENCH / INPUT CARD -->
   <section class="studio-card" id="studioCard">
 
@@ -208,7 +211,7 @@
   </section>
 
   <!-- ERROR ALERT CARD -->
-  <div id="errorAlertCard" class="error-alert-card" style="display:none;">
+  <div id="errorAlertCard" class="error-alert-card" style="display:none;" role="alert">
     <div class="error-alert-header">
       <div style="display:flex; align-items:center; gap:0.5rem;">
         <span class="error-alert-icon">⚠️</span>
@@ -295,20 +298,20 @@
 
     <!-- SCHOLARLY LEARNING SECTION & CASE GLOSSARY (FOOTER) -->
     <section class="learning-tabs">
-      <div class="tab-nav">
-        <button class="tab-btn active" data-tab="tabCases">Case & Grammar Glossary</button>
-        <button class="tab-btn" data-tab="tabVocab">Key Vocabulary (<span id="vocabCount">0</span>)</button>
-        <button class="tab-btn" data-tab="tabFlashcards">Flashcard Study Mode</button>
-        <button class="tab-btn" data-tab="tabContext">Poetic & Cultural Context</button>
+      <div class="tab-nav" role="tablist" aria-label="Study tools">
+        <button class="tab-btn active" data-tab="tabCases" role="tab" id="tabCasesBtn" aria-controls="tabCases" aria-selected="true">Case & Grammar Glossary</button>
+        <button class="tab-btn" data-tab="tabVocab" role="tab" id="tabVocabBtn" aria-controls="tabVocab" aria-selected="false">Key Vocabulary (<span id="vocabCount">0</span>)</button>
+        <button class="tab-btn" data-tab="tabFlashcards" role="tab" id="tabFlashcardsBtn" aria-controls="tabFlashcards" aria-selected="false">Flashcard Study Mode</button>
+        <button class="tab-btn" data-tab="tabContext" role="tab" id="tabContextBtn" aria-controls="tabContext" aria-selected="false">Poetic & Cultural Context</button>
       </div>
 
       <!-- Tab: Case Glossary -->
-      <div class="tab-panel active" id="tabCases">
+      <div class="tab-panel active" id="tabCases" role="tabpanel" aria-labelledby="tabCasesBtn">
         <div class="case-list" id="caseListContainer"></div>
       </div>
 
       <!-- Tab: Key Vocabulary -->
-      <div class="tab-panel" id="tabVocab">
+      <div class="tab-panel" id="tabVocab" role="tabpanel" aria-labelledby="tabVocabBtn">
         <div class="vocab-table-wrapper">
           <table class="vocab-table">
             <thead>
@@ -317,7 +320,7 @@
                 <th>Lemma</th>
                 <th>Part of Speech</th>
                 <th>Definition</th>
-                <th>Level</th>
+                <th>Frequency</th>
               </tr>
             </thead>
             <tbody id="vocabTableBody"></tbody>
@@ -326,15 +329,15 @@
       </div>
 
       <!-- Tab: Flashcards -->
-      <div class="tab-panel" id="tabFlashcards">
+      <div class="tab-panel" id="tabFlashcards" role="tabpanel" aria-labelledby="tabFlashcardsBtn">
         <p style="font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); margin-bottom: 1rem;">
-          Click any card to flip and reveal its translation and grammar notes.
+          Click a card (or press Enter on it) to flip and reveal its translation and base form.
         </p>
         <div class="flashcards-container" id="flashcardsContainer"></div>
       </div>
 
       <!-- Tab: Cultural Context -->
-      <div class="tab-panel" id="tabContext">
+      <div class="tab-panel" id="tabContext" role="tabpanel" aria-labelledby="tabContextBtn">
         <div class="context-box">
           <h4>// Poetic & Linguistic Notes</h4>
           <p id="contextText">Context and cultural background...</p>
@@ -348,9 +351,9 @@
 </div>
 
 <!-- WORD INSPECTOR MODAL WITH WIKTIONARY NON-AI LOOKUP -->
-<div class="word-inspector-modal" id="wordInspectorModal">
+<div class="word-inspector-modal" id="wordInspectorModal" role="dialog" aria-modal="true" aria-labelledby="inspWord">
   <div class="inspector-card">
-    <button class="inspector-close" id="btnInspectorClose">&times;</button>
+    <button class="inspector-close" id="btnInspectorClose" aria-label="Close word inspector">&times;</button>
     <div style="display:flex; justify-content:space-between; align-items:flex-start;">
       <div>
         <div class="inspector-word" id="inspWord">Слово</div>
@@ -364,11 +367,11 @@
     <!-- Local Morphology Breakdown -->
     <div class="inspector-details-grid">
       <div class="inspector-item">
-        <div class="inspector-item-label">Morphology (pymorphy3)</div>
+        <div class="inspector-item-label">Morphology</div>
         <div class="inspector-item-val" id="inspGrammar">n. neut. nom.sg.</div>
       </div>
       <div class="inspector-item">
-        <div class="inspector-item-label">Dictionary Lemma</div>
+        <div class="inspector-item-label">Gloss in this line</div>
         <div class="inspector-item-val" id="inspTrans">слово</div>
       </div>
     </div>
@@ -388,9 +391,9 @@
 </div>
 
 <!-- CUSTOM PROVIDER & OLLAMA CONFIGURATION MODAL -->
-<div class="word-inspector-modal" id="customProviderModal" style="display:none;">
+<div class="word-inspector-modal" id="customProviderModal" style="display:none;" role="dialog" aria-modal="true" aria-label="Custom API provider settings">
   <div class="inspector-card" style="max-width:540px;">
-    <button class="inspector-close" id="btnCloseCustomProviderModal">&times;</button>
+    <button class="inspector-close" id="btnCloseCustomProviderModal" aria-label="Close provider settings">&times;</button>
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.2rem; border-bottom:1px solid var(--border-subtle); padding-bottom:0.6rem;">
       <div style="font-family:var(--font-mono); font-size:1rem; font-weight:600; color:var(--accent-warm);">
         ⚙️ Custom API Provider Settings
@@ -448,8 +451,21 @@
   </div>
 </div>
 
+<!-- SAVED TRANSLATIONS (HISTORY) MODAL -->
+<div class="word-inspector-modal" id="historyModal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+  <div class="inspector-card" style="max-width:600px;">
+    <button class="inspector-close" id="btnCloseHistory" aria-label="Close saved translations">&times;</button>
+    <div class="history-heading" id="historyTitle">📜 Saved Translations</div>
+    <div class="history-list" id="historyList"></div>
+    <div class="history-footer">
+      <span id="historyCount" class="history-count"></span>
+      <button type="button" class="btn-icon" id="btnClearHistory">🗑️ Delete all</button>
+    </div>
+  </div>
+</div>
+
 <!-- TOAST MESSAGE -->
-<div class="toast-msg" id="toastMsg">Notification message</div>
+<div class="toast-msg" id="toastMsg" role="status" aria-live="polite">Notification message</div>
 
 <script src="/static/js/app.js"></script>
 </body>

@@ -3,10 +3,9 @@ Morphological analysis, grammar extraction, case glossary generation, and line c
 """
 
 import re
-from collections import Counter, defaultdict
 from config import (
     POS_MAP, CASE_MAP, GENDER_MAP, NUMBER_MAP, ASPECT_MAP, TENSE_MAP,
-    POS_READABLE, CASE_READABLE, CASE_DESCRIPTIONS
+    CASE_DESCRIPTIONS, LANG_CODE_MAP
 )
 
 # Initialize local pymorphy3 analyzer
@@ -67,13 +66,65 @@ def local_annotate_line(line_text: str, analyzer=None):
     return tokens
 
 
-def readable_grammar(tag):
+PERSON_MAP = {'1per': '1', '2per': '2', '3per': '3'}
+
+# Cases each Russian preposition can govern, most likely first. Used to pick the
+# right reading of an ambiguous form (e.g. "улице" after "по" is dative, not locative).
+PREPOSITION_CASES = {
+    'в': ('loct', 'loc2', 'accs'), 'во': ('loct', 'loc2', 'accs'),
+    'на': ('loct', 'loc2', 'accs'),
+    'с': ('ablt', 'gent', 'gen2'), 'со': ('ablt', 'gent', 'gen2'),
+    'к': ('datv',), 'ко': ('datv',),
+    'по': ('datv', 'accs', 'loct'),
+    'о': ('loct', 'accs'), 'об': ('loct', 'accs'), 'обо': ('loct', 'accs'),
+    'у': ('gent',), 'от': ('gent', 'gen2'), 'ото': ('gent',), 'до': ('gent', 'gen2'),
+    'из': ('gent', 'gen2'), 'изо': ('gent',), 'без': ('gent', 'gen2'), 'для': ('gent',),
+    'за': ('ablt', 'accs'), 'под': ('ablt', 'accs'), 'подо': ('ablt', 'accs'),
+    'над': ('ablt',), 'надо': ('ablt',), 'перед': ('ablt',), 'передо': ('ablt',),
+    'между': ('ablt', 'gent'), 'через': ('accs',), 'про': ('accs',), 'сквозь': ('accs',),
+    'при': ('loct',), 'около': ('gent',), 'после': ('gent',), 'вместо': ('gent',),
+    'кроме': ('gent',), 'среди': ('gent',), 'вокруг': ('gent',), 'возле': ('gent',),
+    'мимо': ('gent',), 'против': ('gent',), 'ради': ('gent',), 'из-за': ('gent',), 'из-под': ('gent',)
+}
+NOMINAL_POS = ('NOUN', 'ADJF', 'PRTF', 'NPRO', 'NUMR')
+CONTENT_POS = ('NOUN', 'VERB', 'INFN', 'ADJF', 'ADJS', 'ADVB', 'PRTF', 'GRND')
+
+
+def readable_grammar(tag) -> str:
+    """Full readable tag, e.g. "verb impf. pres. 1sg." or "noun fem. sg. dat."."""
     parts = []
-    if tag.POS in POS_READABLE:
-        parts.append(POS_READABLE[tag.POS])
-    if tag.case in CASE_READABLE:
-        parts.append(CASE_READABLE[tag.case])
+    if tag.POS in POS_MAP:
+        parts.append(POS_MAP[tag.POS])
+    if tag.aspect in ASPECT_MAP:
+        parts.append(ASPECT_MAP[tag.aspect])
+    if tag.mood == 'impr':
+        parts.append('imper.')
+    if tag.tense in TENSE_MAP:
+        parts.append(TENSE_MAP[tag.tense])
+    if tag.person in PERSON_MAP and tag.number in NUMBER_MAP:
+        parts.append(PERSON_MAP[tag.person] + NUMBER_MAP[tag.number])
+    else:
+        if tag.gender in GENDER_MAP:
+            parts.append(GENDER_MAP[tag.gender])
+        if tag.number in NUMBER_MAP:
+            parts.append(NUMBER_MAP[tag.number])
+    if tag.case in CASE_MAP:
+        parts.append(CASE_MAP[tag.case])
     return ' '.join(parts)
+
+
+def choose_parse(analyzer, word: str, governed_cases: tuple = ()):
+    """
+    Picks pymorphy3's best reading of a word. After a preposition, the first
+    nominal reading in a case that preposition governs wins over the default.
+    """
+    parses = analyzer.parse(word)
+    if governed_cases:
+        for wanted in governed_cases:
+            for p in parses:
+                if p.tag.POS in NOMINAL_POS and p.tag.case == wanted:
+                    return p
+    return parses[0]
 
 
 def enrich_line(line: dict, analyzer=None, word_gloss_map: dict = None) -> dict:
@@ -90,6 +141,7 @@ def enrich_line(line: dict, analyzer=None, word_gloss_map: dict = None) -> dict:
 
     existing_wfw = line.get('wfw', [])
     enriched_wfw = []
+    governed_cases = ()   # cases expected by the preposition we are currently inside
     if existing_wfw and isinstance(existing_wfw, list):
         for item in existing_wfw:
             w_orig = ''
@@ -120,7 +172,11 @@ def enrich_line(line: dict, analyzer=None, word_gloss_map: dict = None) -> dict:
                 continue
 
             if analyzer:
-                p = analyzer.parse(w_orig)[0]
+                p = choose_parse(analyzer, w_orig, governed_cases)
+                if p.tag.POS == 'PREP':
+                    governed_cases = PREPOSITION_CASES.get(w_orig.lower(), ())
+                elif p.tag.POS not in ('ADJF', 'PRTF', 'NUMR', 'ADVB', 'PRCL'):
+                    governed_cases = ()   # the phrase's head (or something else) ends the preposition's reach
                 gtag = readable_grammar(p.tag)
                 gram_final = gtag or w_gram
                 enriched_wfw.append({
@@ -128,7 +184,9 @@ def enrich_line(line: dict, analyzer=None, word_gloss_map: dict = None) -> dict:
                     'trans': f"{w_en} [{gram_final}]" if gram_final else w_en,
                     'gloss': w_en,
                     'lemma': p.normal_form or w_lemma,
-                    'grammar': gram_final
+                    'grammar': gram_final,
+                    'pos': p.tag.POS or '',
+                    'case': p.tag.case or ''
                 })
                 word_gloss_map[w_orig.lower()] = w_en
                 word_gloss_map[p.normal_form.lower()] = w_en
@@ -150,6 +208,48 @@ def enrich_line(line: dict, analyzer=None, word_gloss_map: dict = None) -> dict:
     return line
 
 
+FUNCTION_WORD_HINTS = ('pron', 'aux', 'particle', 'article', 'det', 'prep', 'conj', 'adposition', 'postposition', 'copula', 'interj', 'numeral', 'classifier')
+CONTENT_WORD_HINTS = ('noun', 'verb', 'adj', 'adv', 'participle', 'gerund')
+
+_zipf_unavailable = set()
+
+
+def word_zipf(word: str, lang_code: str) -> float:
+    """Zipf frequency (about 1 = very rare, 7 = extremely common), or 0 when unknown or unsupported."""
+    if not lang_code or lang_code in _zipf_unavailable:
+        return 0.0
+    try:
+        from wordfreq import zipf_frequency
+        return zipf_frequency(word, lang_code)
+    except Exception:
+        # wordfreq missing, or this language needs an extra tokenizer that is not installed
+        _zipf_unavailable.add(lang_code)
+        return 0.0
+
+
+def frequency_band(zipf: float) -> str:
+    if zipf <= 0:
+        return ''
+    if zipf >= 5.5:
+        return 'very common'
+    if zipf >= 4.5:
+        return 'common'
+    if zipf >= 3.5:
+        return 'less common'
+    return 'rare'
+
+
+def _is_content_word(token: dict, has_pos: bool) -> bool:
+    if has_pos:
+        return token.get('pos') in CONTENT_POS
+    grammar = (token.get('grammar') or '').lower()
+    if not grammar:
+        return True
+    if any(hint in grammar for hint in FUNCTION_WORD_HINTS):
+        return False
+    return any(hint in grammar for hint in CONTENT_WORD_HINTS)
+
+
 def generate_local_linguistics(result_data: dict, language: str = "Russian"):
     """Generates Case/Grammar Glossary, Key Vocabulary (with English translation), and Flashcards for any language."""
     analyzer = get_analyzer(language)
@@ -160,89 +260,53 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
         for line in section.get('lines', []):
             enrich_line(line, analyzer, word_gloss_map)
 
-    # 2. Extract Key Vocabulary & Flashcards
+    # 2. Key Vocabulary (rarest content words first) & Flashcards
+    lang_code = LANG_CODE_MAP.get(language.strip().lower(), '')
+    candidates = {}
+    case_examples = {}
+    for section in result_data.get('sections', []):
+        for line in section.get('lines', []):
+            orig_text = line.get('ru') or line.get('orig') or ''
+            for token in line.get('wfw', []):
+                if not isinstance(token, dict):
+                    continue
+                word = token.get('orig', '')
+                if token.get('case') in CASE_DESCRIPTIONS and len(word) > 1:
+                    case_examples.setdefault(token['case'], f'{word} (in "{orig_text}")')
+
+                lemma = token.get('lemma') or word
+                gloss = token.get('gloss', '')
+                if len(word) < 2 or not gloss or lemma.lower() in candidates:
+                    continue
+                if not _is_content_word(token, bool(analyzer)):
+                    continue
+                zipf = word_zipf(lemma, lang_code)
+                candidates[lemma.lower()] = {
+                    'word': word,
+                    'lemma': lemma,
+                    'pos': token.get('grammar', ''),
+                    'trans': gloss,
+                    'level': frequency_band(zipf),
+                    'note': '',
+                    '_zipf': zipf
+                }
+
+    vocab = list(candidates.values())
+    if any(v['_zipf'] for v in vocab):
+        # Rarest first; words missing from the frequency list (names, slang, typos) go last.
+        vocab.sort(key=lambda v: (v['_zipf'] == 0, v['_zipf']))
+    for v in vocab:
+        del v['_zipf']
+    result_data['keyVocabulary'] = vocab[:12]
+
+    # 3. Case / Grammar Glossary
     if analyzer:
-        case_examples = defaultdict(list)
-        vocab_counts = Counter()
-        lemma_info = {}
-
-        for section in result_data.get('sections', []):
-            for line in section.get('lines', []):
-                orig_text = line.get('ru') or line.get('orig') or ''
-                words = re.findall(r'[\w\-]+', orig_text)
-                for w in words:
-                    if len(w) < 2:
-                        continue
-                    p = analyzer.parse(w)[0]
-                    case = p.tag.case
-                    if case in CASE_DESCRIPTIONS:
-                        case_examples[case].append(f'{w} (in "{orig_text}")')
-
-                    pos = p.tag.POS
-                    if pos in ['NOUN', 'VERB', 'INFN', 'ADJF', 'ADVB']:
-                        lemma = p.normal_form
-                        vocab_counts[lemma] += 1
-                        if lemma not in lemma_info:
-                            pos_str = pos.lower() if pos else 'noun'
-                            level = 'A2' if len(lemma) < 5 else ('B1' if len(lemma) < 8 else 'B2')
-                            if pos in ['ADJF', 'ADVB'] and len(lemma) > 8:
-                                level = 'C1'
-
-                            # Get real English gloss from map
-                            eng_trans = word_gloss_map.get(lemma.lower()) or word_gloss_map.get(w.lower()) or lemma
-
-                            lemma_info[lemma] = {
-                                'word': w,
-                                'lemma': lemma,
-                                'pos': pos_str,
-                                'trans': eng_trans,
-                                'level': level,
-                                'note': f'{p.tag.gender or ""} {p.tag.aspect or ""}'.strip()
-                            }
-
-        # Case Glossary
-        local_cases = []
-        for case, (case_title, case_desc) in CASE_DESCRIPTIONS.items():
-            if case in case_examples:
-                local_cases.append({
-                    'case': case_title,
-                    'usage': case_desc,
-                    'example': case_examples[case][0]
-                })
-        result_data['caseGlossary'] = local_cases
-
-        local_vocab = []
-        for lemma, count in vocab_counts.most_common(12):
-            if lemma in lemma_info:
-                local_vocab.append(lemma_info[lemma])
-        result_data['keyVocabulary'] = local_vocab
-
+        result_data['caseGlossary'] = [
+            {'case': case_title, 'usage': case_desc, 'example': case_examples[case]}
+            for case, (case_title, case_desc) in CASE_DESCRIPTIONS.items()
+            if case in case_examples
+        ]
     else:
-        # Universal morphology & vocabulary extraction for any world language
-        vocab_items = []
-        seen_words = set()
-        for section in result_data.get('sections', []):
-            for line in section.get('lines', []):
-                for item in line.get('wfw', []):
-                    if isinstance(item, dict):
-                        orig_w = item.get('orig', '').strip()
-                        trans_w = item.get('gloss', '').strip() or item.get('trans', '').strip()
-                        gram_w = item.get('grammar', '').strip()
-                        lemma_w = item.get('lemma', '').strip() or orig_w
-
-                        if orig_w and trans_w and orig_w.lower() not in seen_words and len(orig_w) > 1:
-                            seen_words.add(orig_w.lower())
-                            vocab_items.append({
-                                'word': orig_w,
-                                'lemma': lemma_w,
-                                'pos': gram_w or f'{language} lyric word',
-                                'trans': trans_w,
-                                'level': 'A2' if len(orig_w) < 5 else ('B1' if len(orig_w) < 8 else 'B2'),
-                                'note': f'{language} ({gram_w})' if gram_w else f'{language} vocabulary'
-                            })
-        result_data['keyVocabulary'] = vocab_items[:12]
-
-        # Populate Case/Grammar Glossary from grammarNotes
         local_cases = []
         for note in result_data.get('grammarNotes', []):
             if isinstance(note, dict) and (note.get('feature') or note.get('case')):
