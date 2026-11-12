@@ -19,7 +19,7 @@ from dataclasses import dataclass, asdict
 # A word: letters / digits, optionally joined by apostrophes or hyphens (п'ять, l'amour, кто-то).
 WORD_RE = re.compile(r"\w+(?:['’ʼ\-]\w+)*")
 
-LATIN_NO_ROMANIZATION = ('spanish', 'french', 'german', 'italian', 'portuguese', 'polish', 'swedish')
+LATIN_NO_ROMANIZATION = ('spanish', 'french', 'german', 'italian', 'portuguese', 'polish', 'swedish', 'turkish')
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,7 @@ def get_profile(language: str) -> Profile:
     # the pronunciation line. (Tested and rejected as local replacements: pymorphy3's
     # Ukrainian dictionary and spaCy's Romance models mis-tag lyric lines, and
     # rule-based Korean romanization gets sound changes wrong.)
-    if lang in ('ukrainian', 'uk', 'turkish', 'arabic', 'korean'):
+    if lang in ('ukrainian', 'uk', 'arabic', 'korean'):
         return Profile(tokens_local=True)
 
     # 'Other' / unknown: the script may not be space-delimited, so the model does everything.
