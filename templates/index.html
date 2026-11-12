@@ -98,6 +98,10 @@
             <span>🔎</span>
             <span>Find lyrics</span>
           </button>
+          <label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; color:var(--muted);" title="Translate and explain each stanza as a whole (meaning, imagery, idioms) instead of glossing line by line, word by word">
+            <input type="checkbox" id="chkStanzaMode" style="cursor:pointer; accent-color: var(--accent-gold);">
+            <span>Stanza mode</span>
+          </label>
           <label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; color:var(--muted);" title="Translate each distinct line once and collapse repeats into (xN)">
             <input type="checkbox" id="chkRepeatCompression" checked style="cursor:pointer; accent-color: var(--accent-gold);">
             <span>Collapse Repeats (xN)</span>
@@ -299,7 +303,7 @@
     </section>
 
     <!-- Legend -->
-    <div class="legend">
+    <div class="legend" id="resultsLegend">
       <div class="legend-item"><div class="dot dot-ru"></div><span>Original Text (Neural Voice)</span></div>
       <div class="legend-item"><div class="dot dot-rom"></div><span>Romanized & Stressed</span></div>
       <div class="legend-item"><div class="dot dot-wfw"></div><span>Word-for-word Morphology (Click for Wiktionary)</span></div>

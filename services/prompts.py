@@ -30,7 +30,7 @@ def get_locale_section_examples(language: str) -> str:
 
 
 # Bump when the prompt, output format, or local enrichment changes so cached results are invalidated.
-PROMPT_VERSION = 7
+PROMPT_VERSION = 8
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '
@@ -161,6 +161,162 @@ OUTPUT FORMAT
 RULES
 {rules_block}
 {dossier_block}"""
+
+
+def build_stanza_prompt(
+    numbered_stanzas: str,
+    song_title: str,
+    artist: str,
+    language: str,
+    research_dossier: str = "",
+    enable_cultural_context: bool = True,
+    grammar_notes: bool = True,
+    stanza_count: int = 0
+) -> str:
+    """
+    Stanza-mode prompt: each stanza is translated as one passage and explained
+    (meaning, imagery, idioms, references) instead of being glossed word by word.
+    numbered_stanzas comes from services.lyrics.format_stanzas_for_prompt.
+    """
+    section_examples = get_locale_section_examples(language)
+    detect_language = language.strip().lower() in ('other', '')
+    language_name = "the lyrics' language" if detect_language else language
+
+    title_fields = '"en": "English title", "rom": "romanized title"'
+    if not song_title:
+        title_fields = '"orig": "title in the original language", ' + title_fields
+    artist_fields = '"en": "artist name in Latin script"'
+    if not artist:
+        artist_fields = '"orig": "artist name, or empty string if unknown", ' + artist_fields
+
+    schema_lines = []
+    if detect_language:
+        schema_lines.append('  "language": "English name of the language the lyrics are written in",')
+    schema_lines += [
+        f'  "songTitle": {{{title_fields}}},',
+        f'  "artist": {{{artist_fields}}},',
+    ]
+    rules = []
+    if enable_cultural_context:
+        schema_lines += ['  "summary": "string",', '  "themes": ["string"],']
+        rules += [
+            '"summary": 2 to 3 plain sentences on what this song is about: who is speaking, what happens or is felt, and its central image or mood. Describe the song itself, not the artist or their career.',
+            '"themes": 3 to 6 short lowercase theme tags of 1 to 3 words each (e.g. "longing", "winter", "leaving home").',
+        ]
+    schema_lines += [
+        '  "sections": [{"label": "string", "type": "verse|chorus|prechorus|bridge|intro|outro"}],',
+        '  "stanzas": [{"s": 1, "tr": ["string"], "meaning": "string", "notes": [{"phrase": "string", "explanation": "string"}]}],',
+        '  "vocabulary": [["word", "lemma", "English meaning"]]',
+    ]
+    rules += [
+        f'"sections": exactly {stanza_count or "one"} entr{"y" if stanza_count == 1 else "ies"}, one per "## N" stanza in order, including repeats. Keep a given [label] verbatim; for a stanza without one, infer a label in {language_name}, in square brackets (e.g. {section_examples}).',
+        '"stanzas": one entry per stanza whose lines are shown, with "s" set to its number. Skip stanzas marked "(repeats stanza N)".',
+        '"tr": the stanza translated as one coherent passage of natural, poetic English, not line by line in isolation: carry sentences, pronouns, and images across line breaks as a translator of poetry would. Return it as an array with exactly one string per line of the stanza, in order.',
+        '"meaning": 2 to 4 sentences explaining the stanza: what is being said beneath the surface, how its imagery and tone work, and what it adds to the song. Unpack idioms, wordplay, and cultural or historical references a learner would miss.',
+        '"notes": 0 to 3 entries for specific phrases that carry an idiom, double meaning, allusion, or untranslatable nuance: the phrase in the original language and a one-sentence explanation. Use an empty array when there are none.',
+        '"vocabulary": 8 to 12 of the less common, most useful content words in the lyrics: the word exactly as written in the song, its dictionary form, and its English meaning in this context.',
+    ]
+    if grammar_notes:
+        schema_lines[-1] += ','
+        schema_lines.append('  "grammarNotes": [{"feature": "string", "usage": "string", "example": "string"}]')
+        rules.append('"grammarNotes": 2 to 5 key grammatical / morphological features seen in the lyrics (e.g. case endings, verb aspect, mood, particles, honorifics).')
+    if enable_cultural_context:
+        schema_lines[-1] += ','
+        schema_lines.append('  "culturalContext": "string"')
+        rules.append(
+            '"culturalContext": a scholarly essay of 2 to 3 paragraphs covering (a) the historical and socio-political era or '
+            'scene the song belongs to, (b) the artist\'s significance, reception, and generational impact, and (c) the core '
+            'metaphors, recurring motifs, and emotional resonance of the lyrics.'
+        )
+
+    schema_block = '\n'.join(schema_lines)
+    rules_block = '\n'.join(f'{n}. {rule}' for n, rule in enumerate(rules, 1))
+    dossier_block = f"\n{research_dossier}\n" if research_dossier else ""
+
+    return f"""You are an expert literary translator and critic specializing in {'world' if detect_language else language} song lyrics and their cultural history.
+Translate and interpret the lyrics below stanza by stanza. Output a single minified JSON object: no markdown, no commentary, no extra whitespace.
+
+METADATA
+- Song Title: {song_title if song_title else '(Infer from lyrics)'}
+- Artist / Band: {artist if artist else '(Infer from lyrics)'}
+- Language: {'(Detect from the lyrics)' if detect_language else language}
+
+LYRICS
+"## N" opens stanza N, followed by its [label] if one was given, then its lines. A stanza marked "(repeats stanza N)" has the same lines as stanza N.
+{numbered_stanzas}
+
+OUTPUT FORMAT
+{{
+{schema_block}
+}}
+
+RULES
+{rules_block}
+{dossier_block}"""
+
+
+def build_stanza_schema(
+    enable_cultural_context: bool = True,
+    grammar_notes: bool = True,
+    detect_language: bool = False
+) -> dict:
+    """Gemini responseSchema matching build_stanza_prompt's output format."""
+    string = {"type": "STRING"}
+    string_list = {"type": "ARRAY", "items": string}
+    properties = {
+        "songTitle": {"type": "OBJECT", "properties": {"orig": string, "en": string, "rom": string}, "required": ["en", "rom"]},
+        "artist": {"type": "OBJECT", "properties": {"orig": string, "en": string}, "required": ["en"]},
+        "sections": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "label": string,
+                    "type": {"type": "STRING", "enum": ["verse", "chorus", "prechorus", "bridge", "intro", "outro"]}
+                },
+                "required": ["label", "type"],
+                "propertyOrdering": ["label", "type"]
+            }
+        },
+        "stanzas": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "s": {"type": "INTEGER"},
+                    "tr": string_list,
+                    "meaning": string,
+                    "notes": {
+                        "type": "ARRAY",
+                        "items": {"type": "OBJECT", "properties": {"phrase": string, "explanation": string},
+                                  "required": ["phrase", "explanation"], "propertyOrdering": ["phrase", "explanation"]}
+                    }
+                },
+                "required": ["s", "tr", "meaning", "notes"],
+                "propertyOrdering": ["s", "tr", "meaning", "notes"]
+            }
+        },
+        "vocabulary": {"type": "ARRAY", "items": string_list}
+    }
+    ordering = ["songTitle", "artist", "sections", "stanzas", "vocabulary"]
+    if enable_cultural_context:
+        properties["summary"] = string
+        properties["themes"] = string_list
+        ordering[2:2] = ["summary", "themes"]
+    if detect_language:
+        properties["language"] = string
+        ordering.insert(0, "language")
+    if grammar_notes:
+        properties["grammarNotes"] = {
+            "type": "ARRAY",
+            "items": {"type": "OBJECT", "properties": {"feature": string, "usage": string, "example": string},
+                      "required": ["feature", "usage"], "propertyOrdering": ["feature", "usage", "example"]}
+        }
+        ordering.append("grammarNotes")
+    if enable_cultural_context:
+        properties["culturalContext"] = string
+        ordering.append("culturalContext")
+    return {"type": "OBJECT", "properties": properties, "required": ordering, "propertyOrdering": ordering}
 
 
 def build_repair_prompt(lines: list, language: str, morph_local: bool) -> str:

@@ -414,6 +414,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  const chkStanzaMode = document.getElementById('chkStanzaMode');
+  if (chkStanzaMode) {
+    chkStanzaMode.checked = localStorage.getItem('stanza_mode') === 'true';
+    chkStanzaMode.addEventListener('change', () => localStorage.setItem('stanza_mode', chkStanzaMode.checked));
+  }
+
   const btnFindLyrics = document.getElementById('btnFindLyrics');
   const btnNowPlaying = document.getElementById('btnNowPlaying');
 
@@ -438,6 +444,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // they go to the translation, the research, and the saved history entry.
         if (data.title) songTitleInput.value = data.title;
         if (data.artist) artistInput.value = data.artist;
+        // Switch the language selector to what the lyrics are written in, when it is one of the listed languages.
+        if (data.language && data.language !== languageSelect.value
+            && Array.from(languageSelect.options).some(o => o.value === data.language)) {
+          languageSelect.value = data.language;
+          updateLanguageControls();
+        }
         updateCompressionStats();
         updateLiveTokenCount();
         showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} on ${data.source || 'LRCLIB'} — check it is the right song.`);
@@ -543,11 +555,23 @@ document.addEventListener('DOMContentLoaded', () => {
   btnCancel.addEventListener('click', cancelOngoingTranslation);
   btnCancelInLoader.addEventListener('click', cancelOngoingTranslation);
 
+  // Lines drawn ahead of the model stay on screen after a cancel or an error,
+  // but must stop claiming to be in progress.
+  function settlePendingLines(reason) {
+    const pending = breakdownSectionsContainer.querySelectorAll('.pending');
+    if (pending.length === 0) return;
+    pending.forEach(el => el.classList.remove('pending'));
+    streamingSkeleton = null;
+    if (resultTitle.textContent === 'Translating…') resultTitle.textContent = songTitleInput.value.trim() || 'Lyrics';
+    resultSubtitle.textContent = reason;
+  }
+
   function cancelOngoingTranslation() {
     if (currentAbortController) {
       currentAbortController.abort();
       currentAbortController = null;
     }
+    settlePendingLines('translation cancelled — untranslated lines are shown as entered');
     btnTranslate.disabled = false;
     btnCancel.style.display = 'none';
     btnTranslateText.textContent = 'Translate & Annotate';
@@ -738,7 +762,8 @@ document.addEventListener('DOMContentLoaded', () => {
       enableCulturalContext: chkCulturalContext ? chkCulturalContext.checked : true,
       useWikipedia: chkWikipediaGrounding ? chkWikipediaGrounding.checked : true,
       useDdg: chkDdgGrounding ? chkDdgGrounding.checked : true,
-      forceRefresh: forceRefresh
+      forceRefresh: forceRefresh,
+      mode: chkStanzaMode && chkStanzaMode.checked ? 'stanza' : 'line'
     };
 
     const liveStreamBody = document.getElementById('liveStreamBody');
@@ -831,6 +856,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderOverview(eventData.summary, eventData.themes);
               } else if (eventData.type === 'line') {
                 applyStreamedLine(eventData.id, eventData.line);
+              } else if (eventData.type === 'stanza') {
+                applyStreamedStanza(eventData.indexes, eventData.section);
               } else if (eventData.type === 'reset') {
                 // A provider attempt failed mid-stream; discard its partial output.
                 accumulatedText = '';
@@ -867,6 +894,7 @@ document.addEventListener('DOMContentLoaded', () => {
                   }
                 }
               } else if (eventData.type === 'error') {
+                settlePendingLines('translation failed — untranslated lines are shown as entered');
                 showErrorAlert(eventData.message, eventData.raw);
                 showToast('Model stream error encountered.');
                 return;
@@ -880,7 +908,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (!streamHasCompleted && sawSkeleton) {
         // Keep whatever lines arrived, but they are not a finished result.
-        streamingSkeleton = null;
+        settlePendingLines('translation did not finish — untranslated lines are shown as entered');
       }
 
       if (!streamHasCompleted && !accumulatedText) {
@@ -891,6 +919,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (err.name === 'AbortError') {
         return;
       }
+      settlePendingLines('translation failed — untranslated lines are shown as entered');
       console.error(err);
       showErrorAlert(err.message);
       showToast(`Error: ${err.message}`);
@@ -1043,6 +1072,106 @@ document.addEventListener('DOMContentLoaded', () => {
     return lineBlock;
   }
 
+  // Stanza mode: the whole stanza side by side with its translation, followed by
+  // what it means and notes on individual phrases.
+  function buildStanzaCard(section, language, { pending = false } = {}) {
+    const card = document.createElement('div');
+    card.className = section.isChorus ? 'stanza-card chorus-line' : 'stanza-card';
+    if (pending) card.classList.add('pending');
+
+    const columns = document.createElement('div');
+    columns.className = 'stanza-columns';
+
+    const original = document.createElement('div');
+    original.className = 'stanza-original';
+    const translated = document.createElement('div');
+    translated.className = 'stanza-translation';
+
+    (section.lines || []).forEach(line => {
+      const origText = line.ru || '';
+      const row = document.createElement('div');
+      row.className = 'stanza-line';
+
+      const text = document.createElement('span');
+      text.className = 'ru';
+      text.textContent = origText;
+      if ((line.repeatCount || 1) > 1) {
+        const repBadge = document.createElement('span');
+        repBadge.className = 'repeat-badge';
+        repBadge.textContent = `×${line.repeatCount}`;
+        repBadge.title = `This line repeats ${line.repeatCount} times in this section`;
+        text.appendChild(repBadge);
+      }
+
+      const audioBtn = document.createElement('button');
+      audioBtn.type = 'button';
+      audioBtn.className = 'audio-btn';
+      audioBtn.title = 'Listen with Microsoft Neural Voice';
+      audioBtn.setAttribute('aria-label', `Listen to: ${origText}`);
+      audioBtn.textContent = '🔊';
+      audioBtn.addEventListener('click', () => playNeuralAudio(origText, audioBtn));
+
+      row.appendChild(text);
+      row.appendChild(audioBtn);
+      original.appendChild(row);
+
+      if (line.translation) {
+        const tr = document.createElement('div');
+        tr.className = 'stanza-line translation-line';
+        tr.textContent = line.translation;
+        translated.appendChild(tr);
+      }
+    });
+
+    // A translation the model did not split into lines is shown as one passage.
+    if (!translated.childElementCount && section.stanzaTranslation) {
+      translated.classList.add('as-passage');
+      translated.textContent = section.stanzaTranslation;
+    }
+
+    columns.appendChild(original);
+    columns.appendChild(translated);
+    card.appendChild(columns);
+
+    if (section.stanzaMeaning) {
+      const meaning = document.createElement('p');
+      meaning.className = 'stanza-meaning';
+      meaning.textContent = section.stanzaMeaning;
+      card.appendChild(meaning);
+    }
+
+    const notes = section.stanzaNotes || [];
+    if (notes.length > 0) {
+      const list = document.createElement('ul');
+      list.className = 'stanza-notes';
+      notes.forEach(note => {
+        const li = document.createElement('li');
+        const phrase = document.createElement('strong');
+        phrase.textContent = note.phrase || '';
+        li.appendChild(phrase);
+        li.appendChild(document.createTextNode(note.phrase && note.explanation ? ' — ' : ''));
+        li.appendChild(document.createTextNode(note.explanation || ''));
+        list.appendChild(li);
+      });
+      card.appendChild(list);
+    }
+    return card;
+  }
+
+  const resultsLegend = document.getElementById('resultsLegend');
+
+  function applyStreamedStanza(indexes, section) {
+    if (!streamingSkeleton) return;
+    (indexes || []).forEach(idx => {
+      const oldCard = breakdownSectionsContainer.querySelector(`[data-stanza-index="${Number(idx)}"]`);
+      if (!oldCard) return;
+      const card = buildStanzaCard({ ...section, isChorus: oldCard.dataset.chorus === '1' }, streamingSkeleton.language);
+      card.dataset.stanzaIndex = oldCard.dataset.stanzaIndex;
+      card.dataset.chorus = oldCard.dataset.chorus;
+      oldCard.replaceWith(card);
+    });
+  }
+
   // Draws the song's original text as soon as the request starts; lines are
   // filled in by applyStreamedLine() as the model finishes each one.
   let streamingSkeleton = null;
@@ -1054,8 +1183,18 @@ document.addEventListener('DOMContentLoaded', () => {
     breakdownSectionsContainer.innerHTML = '';
     renderOverview('', []);
 
-    (skeleton.sections || []).forEach(section => {
+    const stanzaMode = skeleton.mode === 'stanza';
+    if (resultsLegend) resultsLegend.style.display = stanzaMode ? 'none' : '';
+
+    (skeleton.sections || []).forEach((section, sectionIdx) => {
       breakdownSectionsContainer.appendChild(buildSectionLabel(section.sectionLabel || '· · ·', section.isChorus));
+      if (stanzaMode) {
+        const card = buildStanzaCard(section, skeleton.language, { pending: true });
+        card.dataset.stanzaIndex = sectionIdx;
+        card.dataset.chorus = section.isChorus ? '1' : '';
+        breakdownSectionsContainer.appendChild(card);
+        return;
+      }
       (section.lines || []).forEach(line => {
         const block = buildLineBlock({ ru: line.ru, repeatCount: line.repeatCount, pending: true }, section.isChorus, skeleton.language);
         block.dataset.lineId = line.id;
@@ -1092,18 +1231,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const artistOrig = data.artist?.orig || artistInput.value || '';
 
     resultTitle.textContent = titleEn ? `${titleOrig} — «${titleEn}»` : titleOrig;
-    resultSubtitle.textContent = artistOrig 
-      ? `${artistOrig} // line-by-line breakdown // ${data.language || 'Russian'} → romanized → word-for-word → natural`
+    const viewLabel = data.mode === 'stanza'
+      ? `stanza-by-stanza translation & commentary // ${data.language || 'Russian'}`
       : `line-by-line breakdown // ${data.language || 'Russian'} → romanized → word-for-word → natural`;
+    resultSubtitle.textContent = artistOrig ? `${artistOrig} // ${viewLabel}` : viewLabel;
 
     breakdownSectionsContainer.innerHTML = '';
     renderOverview(data.summary, data.themes);
+    if (resultsLegend) resultsLegend.style.display = data.mode === 'stanza' ? 'none' : '';
 
     (data.sections || []).forEach(section => {
       const secLabel = section.sectionLabel || section.sectionType || 'Section';
       const isChorusSec = section.sectionType === 'chorus' || section.isChorus || /припев|chorus/i.test(secLabel);
       breakdownSectionsContainer.appendChild(buildSectionLabel(secLabel, isChorusSec));
 
+      if (data.mode === 'stanza') {
+        breakdownSectionsContainer.appendChild(buildStanzaCard({ ...section, isChorus: isChorusSec }, data.language));
+        return;
+      }
       (section.lines || []).forEach(line => {
         breakdownSectionsContainer.appendChild(buildLineBlock(line, line.isChorus || isChorusSec, data.language));
       });
@@ -1358,6 +1503,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     (data.sections || []).forEach(sec => {
       md += `### ${sec.sectionLabel}\n\n`;
+      if (data.mode === 'stanza') {
+        (sec.lines || []).forEach(line => {
+          md += `**${line.ru || ''}**${line.repeatCount > 1 ? ` (x${line.repeatCount})` : ''}  \n`;
+        });
+        md += `\n`;
+        const passage = (sec.lines || []).map(l => l.translation).filter(Boolean).join('  \n') || sec.stanzaTranslation || '';
+        if (passage) md += `${passage}\n\n`;
+        if (sec.stanzaMeaning) md += `> ${sec.stanzaMeaning}\n\n`;
+        (sec.stanzaNotes || []).forEach(n => { md += `- **${n.phrase}**: ${n.explanation}\n`; });
+        if ((sec.stanzaNotes || []).length) md += `\n`;
+        return;
+      }
       (sec.lines || []).forEach(line => {
         const rep = line.repeatCount > 1 ? ` (x${line.repeatCount})` : '';
         md += `**${line.ru || ''}**${rep}\n`;

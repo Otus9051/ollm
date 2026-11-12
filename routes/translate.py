@@ -9,14 +9,18 @@ from config import (
     is_openrouter_model, is_groq_model, is_nvbuild_model
 )
 from services.search import assemble_research_dossier
-from services.morphology import enrich_with_local_morphology, enrich_line, get_analyzer
+from services.morphology import enrich_with_local_morphology, finalize_stanza_result, enrich_line, get_analyzer
 from services.linguistics import get_profile, tokenize_line, romanize_line
 from services.lyrics import (
     prepare_lyrics, format_lyrics_for_prompt, rehydrate, build_line, build_skeleton,
     find_gloss_mismatches, apply_gloss_repair, count_missing_lines, LineStreamParser,
-    extract_stream_meta, clean_summary, clean_themes
+    extract_stream_meta, clean_summary, clean_themes,
+    stanza_numbers, format_stanzas_for_prompt, build_stanza, rehydrate_stanzas, count_missing_stanzas
 )
-from services.prompts import build_lean_prompt, build_repair_prompt, build_response_schema, PROMPT_VERSION
+from services.prompts import (
+    build_lean_prompt, build_stanza_prompt, build_repair_prompt,
+    build_response_schema, build_stanza_schema, PROMPT_VERSION
+)
 from services.cache import make_cache_key, cache_get, cache_put
 from services.providers import (
     stream_custom_provider,
@@ -64,8 +68,12 @@ def translate_stream():
 
     # 1. Local Pre-Processing: stanza split, line IDs, repeat deduplication, and
     #    (where the language allows it) local word splitting / morphology
+    # Stanza mode: each stanza is translated and explained as a whole instead of
+    # being glossed line by line, so no word splitting is needed.
+    stanza_mode = str(req_data.get('mode') or '').strip().lower() == 'stanza'
+
     profile = get_profile(language)
-    tokenizer = (lambda text: tokenize_line(text, language)) if profile.tokens_local else None
+    tokenizer = (lambda text: tokenize_line(text, language)) if (profile.tokens_local and not stanza_mode) else None
     romanizer = None
     if profile.romanization == 'local':
         romanizer = lambda text, tokens: romanize_line(text, tokens, language)
@@ -111,8 +119,20 @@ def translate_stream():
         context=enable_context,
         wiki=enable_context and use_wiki,
         ddg=enable_context and use_ddg,
-        profile=profile.as_dict()
+        profile=profile.as_dict(),
+        mode='stanza' if stanza_mode else 'line'
     )
+
+    analyzer = get_analyzer(language)
+    detect_language = language.lower() in ('other', '')
+    stanza_nums = stanza_numbers(plan)
+    unit_total = len(set(stanza_nums)) if stanza_mode else plan.unique_count
+
+    def response_schema():
+        if stanza_mode:
+            return build_stanza_schema(enable_cultural_context=enable_context, grammar_notes=not analyzer,
+                                       detect_language=detect_language)
+        return build_response_schema(detect_language=detect_language, **prompt_flags)
 
     def generate_events():
         if not force_refresh:
@@ -125,7 +145,8 @@ def translate_stream():
 
         # First thing on the wire: the song's own text, so the browser can draw the
         # lyrics immediately and fill each line in as research and the model finish.
-        yield _sse({'type': 'skeleton', 'language': language, 'sections': build_skeleton(plan)})
+        yield _sse({'type': 'skeleton', 'language': language, 'mode': 'stanza' if stanza_mode else 'line',
+                    'sections': build_skeleton(plan)})
 
         # Research Grounding Phase
         research_dossier = ""
@@ -142,18 +163,32 @@ def translate_stream():
         else:
             yield _sse({'type': 'status', 'message': 'Cultural context generation disabled by user.'})
 
-        prompt = build_lean_prompt(
-            format_lyrics_for_prompt(plan),
-            song_title,
-            artist,
-            language,
-            research_dossier=research_dossier,
-            stanza_count=len(plan.stanzas),
-            **prompt_flags
-        )
+        if stanza_mode:
+            prompt = build_stanza_prompt(
+                format_stanzas_for_prompt(plan),
+                song_title,
+                artist,
+                language,
+                research_dossier=research_dossier,
+                enable_cultural_context=enable_context,
+                grammar_notes=not analyzer,
+                stanza_count=len(plan.stanzas)
+            )
+        else:
+            prompt = build_lean_prompt(
+                format_lyrics_for_prompt(plan),
+                song_title,
+                artist,
+                language,
+                research_dossier=research_dossier,
+                stanza_count=len(plan.stanzas),
+                **prompt_flags
+            )
 
         model_display = custom_model if (is_custom_provider and custom_model) else model
-        if lines_saved:
+        if stanza_mode:
+            msg = f'Stanza mode: {unit_total} distinct stanza(s) of {len(plan.stanzas)}. Calling {model_display}...'
+        elif lines_saved:
             msg = f'Deduplication: {plan.unique_count} unique lines sent instead of {plan.total_lines}. Calling {model_display}...'
         else:
             msg = f'Calling {model_display}...'
@@ -185,15 +220,13 @@ def translate_stream():
                 return stream_groq(model, GROQ_API_KEY, prompt_text), None
             return stream_gemini(model, GEMINI_API_KEY, prompt_text, response_schema=schema, allow_fallback=allow_fallback), None
 
-        detect_language = language.lower() in ('other', '')
-        generator, setup_error = open_stream(prompt, build_response_schema(detect_language=detect_language, **prompt_flags))
+        generator, setup_error = open_stream(prompt, response_schema())
         if setup_error:
             yield _sse({'type': 'error', 'message': setup_error})
             return
 
         line_texts = {line_id: text for stanza in plan.stanzas for line_id, text, _r in stanza.items}
-        line_parser = LineStreamParser()
-        analyzer = get_analyzer(language)
+        line_parser = LineStreamParser('stanzas' if stanza_mode else 'lines')
 
         # A reply missing most of the song (a stream that died early, or a model that
         # stopped after a line or two) is asked for once more before it is shown.
@@ -201,7 +234,7 @@ def translate_stream():
         parse_error = None
         for attempt in (1, 2):
             if attempt == 2:
-                generator, setup_error = open_stream(prompt, build_response_schema(detect_language=detect_language, **prompt_flags))
+                generator, setup_error = open_stream(prompt, response_schema())
                 if setup_error:
                     break
                 line_parser.reset()
@@ -218,10 +251,24 @@ def translate_stream():
                     if not meta_sent:
                         head_text += event.get('text', '')
                         meta = extract_stream_meta(head_text)
-                        if meta.get('summary') and (meta.get('themes') or '"lines"' in head_text):
+                        if meta.get('summary') and (meta.get('themes') or '"lines"' in head_text or '"stanzas"' in head_text):
                             meta_sent = True
                             yield _sse(dict(meta, type='meta'))
                     for entry in line_parser.feed(event.get('text', '')):
+                        if stanza_mode:
+                            try:
+                                number = int(str(entry.get('s')).strip())
+                            except (TypeError, ValueError):
+                                continue
+                            if not 1 <= number <= len(plan.stanzas):
+                                continue
+                            yield _sse({
+                                'type': 'stanza',
+                                # every position in the song where this stanza is sung
+                                'indexes': [i for i, n in enumerate(stanza_nums) if n == number],
+                                'section': build_stanza(entry, plan.stanzas[number - 1])
+                            })
+                            continue
                         try:
                             line_id = int(str(entry.get('i')).strip())
                         except (TypeError, ValueError):
@@ -259,9 +306,15 @@ def translate_stream():
                 parse_error = None
             except Exception as e:
                 parsed, parse_error = None, e
-            missing_now = count_missing_lines(parsed, plan) if parsed else plan.unique_count
-            if attempt == 1 and missing_now > plan.unique_count / 2:
-                yield _sse({'type': 'status', 'message': f'The reply covered only {plan.unique_count - missing_now} of {plan.unique_count} lines, asking again...'})
+            if not parsed:
+                missing_now = unit_total
+            elif stanza_mode:
+                missing_now = count_missing_stanzas(parsed, plan)
+            else:
+                missing_now = count_missing_lines(parsed, plan)
+            if attempt == 1 and missing_now > unit_total / 2:
+                unit_name = 'stanzas' if stanza_mode else 'lines'
+                yield _sse({'type': 'status', 'message': f'The reply covered only {unit_total - missing_now} of {unit_total} {unit_name}, asking again...'})
                 continue
             break
 
@@ -272,7 +325,7 @@ def translate_stream():
         try:
             # Lines whose gloss count does not match the word count get one small
             # follow-up request instead of being shown without glosses.
-            bad_ids = find_gloss_mismatches(parsed, plan)
+            bad_ids = [] if stanza_mode else find_gloss_mismatches(parsed, plan)
             if bad_ids:
                 yield _sse({'type': 'status', 'message': f'Re-aligning word glosses for {len(bad_ids)} line(s)...'})
                 repair_prompt = build_repair_prompt(
@@ -297,7 +350,10 @@ def translate_stream():
                     except Exception as repair_err:
                         print(f"! Gloss repair failed: {repair_err}")
 
-            parsed = rehydrate(parsed, plan, romanizer=romanizer)
+            if stanza_mode:
+                parsed = rehydrate_stanzas(parsed, plan)
+            else:
+                parsed = rehydrate(parsed, plan, romanizer=romanizer)
             parsed['_linesSaved'] = lines_saved
             # For "Other", keep the language the model detected so voices and the dictionary can use it.
             detected = str(parsed.get('language') or '').strip()
@@ -318,7 +374,10 @@ def translate_stream():
             # Local Morphology & Grammar Enrichment
             if analyzer:
                 yield _sse({'type': 'status', 'message': 'Annotating local morphology & case glossary with pymorphy3...'})
-            enriched = enrich_with_local_morphology(parsed, language)
+            if stanza_mode:
+                enriched = finalize_stanza_result(parsed, language)
+            else:
+                enriched = enrich_with_local_morphology(parsed, language)
 
             # Incomplete results (e.g. truncated output) are shown but never cached.
             if not enriched.get('_missingLines') and not enriched.get('_glossMismatches'):

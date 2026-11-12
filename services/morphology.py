@@ -328,5 +328,67 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
     return result_data
 
 
+def finalize_stanza_result(result_data: dict, language: str = "Russian"):
+    """
+    Stanza-mode counterpart of generate_local_linguistics(): builds the key
+    vocabulary from the model's "vocabulary" list and the grammar glossary from
+    pymorphy3 (Russian) or the model's grammarNotes.
+    """
+    analyzer = get_analyzer(language)
+    lang_code = LANG_CODE_MAP.get(language.strip().lower(), '')
+
+    vocab = []
+    seen = set()
+    raw_vocab = result_data.pop('vocabulary', None)
+    for item in raw_vocab if isinstance(raw_vocab, list) else []:
+        if isinstance(item, dict):
+            item = [item.get('word'), item.get('lemma'), item.get('meaning') or item.get('gloss')]
+        if not isinstance(item, (list, tuple)) or not item:
+            continue
+        parts = [str(p or '').strip() for p in item] + ['', '']
+        word = EDGE_PUNCT.sub('', parts[0])
+        lemma, gloss = (parts[1], parts[2]) if parts[2] else (word, parts[1])
+        if not word or not gloss or word.lower() in seen:
+            continue
+        seen.add(word.lower())
+        grammar = ''
+        if analyzer:
+            parsed_word = choose_parse(analyzer, word)
+            lemma = parsed_word.normal_form or lemma
+            grammar = readable_grammar(parsed_word.tag)
+        zipf = word_zipf(lemma or word, lang_code)
+        vocab.append({'word': word, 'lemma': lemma or word, 'pos': grammar, 'trans': gloss,
+                      'level': frequency_band(zipf), 'note': '', '_zipf': zipf})
+    if any(v['_zipf'] for v in vocab):
+        vocab.sort(key=lambda v: (v['_zipf'] == 0, v['_zipf']))
+    for v in vocab:
+        del v['_zipf']
+    result_data['keyVocabulary'] = vocab[:12]
+
+    if analyzer:
+        case_examples = {}
+        for section in result_data.get('sections', []):
+            for line in section.get('lines', []):
+                text = line.get('ru') or ''
+                probe = {'ru': text, 'wfw': [[w, '', '', ''] for w in re.findall(r"[\w\-]+", text)]}
+                for token in enrich_line(probe, analyzer)['wfw']:
+                    if token.get('case') in CASE_DESCRIPTIONS and len(token['orig']) > 1:
+                        case_examples.setdefault(token['case'], f"{token['orig']} (in \"{text}\")")
+        result_data['caseGlossary'] = [
+            {'case': title, 'usage': desc, 'example': case_examples[case]}
+            for case, (title, desc) in CASE_DESCRIPTIONS.items() if case in case_examples
+        ]
+    else:
+        result_data['caseGlossary'] = [
+            {'case': note.get('feature') or note.get('case'), 'usage': note.get('usage', ''), 'example': note.get('example', '')}
+            for note in result_data.get('grammarNotes', [])
+            if isinstance(note, dict) and (note.get('feature') or note.get('case'))
+        ]
+
+    if not result_data.get('culturalContext'):
+        result_data['culturalContext'] = ''
+    return result_data
+
+
 def enrich_with_local_morphology(result_data: dict, language: str = "Russian"):
     return generate_local_linguistics(result_data, language)

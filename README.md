@@ -97,6 +97,8 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 - **Last.fm**: With `LASTFM_API_KEY` and `LASTFM_USERNAME` set, the track you are playing (or played last) is filled in on page load and its lyrics are looked up; a **Now playing** button refreshes it. Only public scrobble data is read.
 - **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key), falling back to Better Lyrics (cached songs only unless `BETTERLYRICS_API_KEY` is set).
 - **Live rendering**: The lyrics are drawn as soon as the request starts and each line fills in as the model finishes it.
+- **Stanza mode**: A toggle that translates each stanza as one passage and explains it (meaning, imagery, idioms, references, phrase notes) instead of glossing word by word. Repeated stanzas are translated once.
+- **Language auto-set**: Fetched lyrics switch the language selector to the language they are written in.
 - **Song overview**: A short summary of what the song is about and a row of theme tags sit above the lyrics.
 - **Search in any spelling**: A title typed in Latin letters (`Krutitsya Zemlya`, `Tada kimi ni hare`) is resolved to its native title and artist through YouTube Music's search (`ytmusicapi`), then looked up; without that package, Russian and Ukrainian titles fall back to a Latin-to-Cyrillic conversion.
 - **Saved translations**: Finished translations are kept in the browser and can be reopened or deleted from the History panel.

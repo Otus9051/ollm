@@ -133,3 +133,26 @@ def test_summary_and_themes_are_read_from_a_partial_stream():
     assert meta['themes'] == ['winter', 'longing']
     assert extract_stream_meta('{"summary":"still being wri') == {}
     assert clean_themes('not a list') == []
+
+
+def test_stanza_mode_translates_each_distinct_stanza_once():
+    from services.lyrics import stanza_numbers, format_stanzas_for_prompt, rehydrate_stanzas, count_missing_stanzas
+    plan = prepare_lyrics(SONG)
+    assert stanza_numbers(plan) == [1, 2, 3, 2]
+    prompt_text = format_stanzas_for_prompt(plan)
+    assert '## 4 [Chorus] (repeats stanza 2)' in prompt_text and prompt_text.count('la la') == 1
+
+    parsed = {'stanzas': [
+        {'s': 1, 'tr': ['T1', 'T2'], 'meaning': 'opening', 'notes': [{'phrase': 'one two', 'explanation': 'counting'}]},
+        {'s': 2, 'tr': 'A chorus that was not split into lines', 'meaning': 'refrain', 'notes': []},
+    ]}
+    assert count_missing_stanzas(parsed, plan) == 1
+    out = rehydrate_stanzas(parsed, plan)
+    assert out['mode'] == 'stanza'
+    verse, chorus, bridge, chorus_again = out['sections']
+    assert [l['translation'] for l in verse['lines']] == ['T1', 'T2']
+    assert verse['stanzaMeaning'] == 'opening' and verse['stanzaNotes'][0]['phrase'] == 'one two'
+    # not line-aligned: kept as a passage rather than attached to the wrong lines
+    assert chorus['stanzaTranslation'].startswith('A chorus') and all(not l['translation'] for l in chorus['lines'])
+    assert chorus_again['stanzaMeaning'] == 'refrain' and chorus_again['lines'][0]['repeatCount'] == 2
+    assert out['_missingLines'] == 1 and bridge['stanzaMeaning'] == ''

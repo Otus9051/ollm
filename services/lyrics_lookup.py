@@ -161,10 +161,18 @@ def resolve_song(artist: str, title: str) -> list:
         return []
 
     candidates = []
-    for hit in hits[:5]:
+    for position, hit in enumerate(hits[:5]):
         hit_title = (hit.get('title') or '').strip()
         hit_artist = ', '.join(a.get('name', '') for a in hit.get('artists') or []).strip()
         if not hit_title:
+            continue
+        # The search also returns the artist's other songs. Where the titles share an
+        # alphabet (after romanizing Cyrillic) they must actually match; across scripts
+        # only the top hit is trusted.
+        if _same_script(title, hit_title):
+            if max(similar(title, variant) for variant in _title_variants(hit_title)) < 0.6:
+                continue
+        elif position > 0:
             continue
         # Where the names share an alphabet they can be checked; a clear mismatch is
         # another artist's song. Across scripts (Yorushika / ヨルシカ) the search's own ranking is trusted.

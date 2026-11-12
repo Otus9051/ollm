@@ -122,3 +122,43 @@ def test_lastfm_recent_track_is_parsed():
     single = {'recenttracks': {'track': {'name': 'Solo', 'artist': {'#text': 'A'}, 'date': {'uts': '1700000000'}}}}
     assert parse_recent_track(single)['nowPlaying'] is False and parse_recent_track(single)['playedAt'] == 1700000000
     assert parse_recent_track({'recenttracks': {'track': []}}) is None
+
+
+def test_language_is_guessed_from_lyrics():
+    from services.langdetect import detect_language
+    assert detect_language('Я иду по тихой улице домой\nФонари горят над белою рекой') == 'Russian'
+    assert detect_language('Я йду по тихій вулиці додому\nЛіхтарі горять над білою рікою') == 'Ukrainian'
+    assert detect_language('No me olvides, corazón\nAunque llueva no quiero paraguas') == 'Spanish'
+    assert detect_language('Sokaklar bomboş, yağmur yağıyor\nKalbim seni hâlâ arıyor') == 'Turkish'
+    assert detect_language('夜の街を一人で歩く\n君の声がまだ聞こえる') == 'Japanese'
+    assert detect_language('la la la\noh oh') == ''
+
+
+def test_stanza_prompt_and_vocabulary():
+    from services.prompts import build_stanza_prompt, build_stanza_schema
+    prompt = build_stanza_prompt('## 1\nline', 'T', 'A', 'Russian', grammar_notes=False, stanza_count=1)
+    assert '"stanzas"' in prompt and '"meaning"' in prompt and '"vocabulary"' in prompt and '"wfw"' not in prompt
+    assert 'summary' not in build_stanza_schema(enable_cultural_context=False)['properties']
+
+    data = {'sections': [{'lines': [{'ru': 'Я иду по улице'}]}],
+            'vocabulary': [['улице', 'улица', 'street'], ['иду', 'to go'], {'word': 'я', 'lemma': 'я', 'meaning': 'I'}]}
+    out = morphology.finalize_stanza_result(data, 'Turkish')
+    assert {v['word']: v['trans'] for v in out['keyVocabulary']} == {'улице': 'street', 'иду': 'to go', 'я': 'I'}
+    assert 'vocabulary' not in out
+
+
+def test_resolver_rejects_the_artists_other_songs(monkeypatch):
+    from services import lyrics_lookup
+
+    class FakeYTMusic:
+        def search(self, query, filter=None, limit=None):
+            return [
+                {'title': 'Снег идет', 'artists': [{'name': 'Рушана'}], 'duration_seconds': 200},
+                {'title': 'Крутится земля', 'artists': [{'name': 'Рушана'}], 'duration_seconds': 288},
+                {'title': 'Крутится Земля', 'artists': [{'name': 'Сова'}], 'duration_seconds': 180},
+            ]
+
+    monkeypatch.setattr(lyrics_lookup, 'has_ytmusic', True)
+    monkeypatch.setattr(lyrics_lookup, '_ytmusic_client', FakeYTMusic())
+    found = lyrics_lookup.resolve_song('Rushana', 'Krutitsya Zemlya')
+    assert [(c['title'], c['artist']) for c in found] == [('Крутится земля', 'Рушана')]

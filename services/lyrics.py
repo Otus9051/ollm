@@ -338,12 +338,12 @@ def extract_stream_meta(text: str) -> dict:
 
 class LineStreamParser:
     """
-    Pulls finished objects out of the "lines" array while the model's JSON is
-    still streaming, so each line can be shown as soon as it is complete.
+    Pulls finished objects out of one array of the model's JSON ("lines", or
+    "stanzas" in stanza mode) while it is still streaming, so each can be shown
+    as soon as it is complete.
     """
-    _LINES_KEY = re.compile(r'"lines"\s*:\s*\[')
-
-    def __init__(self):
+    def __init__(self, key: str = 'lines'):
+        self._array_key = re.compile(r'"' + re.escape(key) + r'"\s*:\s*\[')
         self.reset()
 
     def reset(self) -> None:
@@ -361,7 +361,7 @@ class LineStreamParser:
             return []
         self.buffer += text
         if self.pos is None:
-            match = self._LINES_KEY.search(self.buffer)
+            match = self._array_key.search(self.buffer)
             if not match:
                 return []
             self.pos = match.end()
@@ -453,4 +453,120 @@ def rehydrate(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
     parsed['sections'] = sections
     parsed['_missingLines'] = len(missing)
     parsed['_glossMismatches'] = len(mismatched_ids - missing)
+    return parsed
+
+
+# --------------------------------------------------------------------------
+# Stanza mode: the stanza, not the line, is the unit the model answers for
+# --------------------------------------------------------------------------
+def stanza_numbers(plan: LyricPlan) -> list:
+    """
+    For each stanza (1-based position), the number of the first stanza with the
+    same lines. A stanza that repeats an earlier one maps to that earlier number.
+    """
+    first_seen = {}
+    numbers = []
+    for idx, stanza in enumerate(plan.stanzas, 1):
+        key = tuple((line_id, repeat) for line_id, _text, repeat in stanza.items)
+        numbers.append(first_seen.setdefault(key, idx))
+    return numbers
+
+
+def format_stanzas_for_prompt(plan: LyricPlan) -> str:
+    """Numbered stanzas for the stanza-mode prompt. A repeated stanza is only referenced, not shown again."""
+    out = []
+    for idx, (stanza, first) in enumerate(zip(plan.stanzas, stanza_numbers(plan)), 1):
+        header = f"## {idx} {stanza.header}".rstrip()
+        if first != idx:
+            out.append(f"{header} (repeats stanza {first})")
+            continue
+        out.append(header)
+        out += [text for _line_id, text, _repeat in stanza.items]
+    return '\n'.join(out)
+
+
+def _stanza_entries(parsed: dict) -> dict:
+    entries = {}
+    raw = parsed.get('stanzas')
+    for position, entry in enumerate(raw if isinstance(raw, list) else [], 1):
+        if not isinstance(entry, dict):
+            continue
+        number = _coerce_id(entry.get('s'))
+        entries.setdefault(number if number is not None else position, entry)
+    return entries
+
+
+def count_missing_stanzas(parsed: dict, plan: LyricPlan) -> int:
+    returned = set(_stanza_entries(parsed))
+    return sum(1 for number in set(stanza_numbers(plan)) if number not in returned)
+
+
+def build_stanza(entry: dict, stanza: Stanza) -> dict:
+    """
+    One stanza's display data from the model's entry: its lines with the
+    translation split across them, the explanation of the stanza, and phrase notes.
+    """
+    translation = entry.get('tr')
+    if isinstance(translation, str):
+        translation = [part.strip() for part in translation.split('\n') if part.strip()]
+    if not isinstance(translation, list):
+        translation = []
+    translation = [str(t or '').strip() for t in translation]
+
+    aligned = len(translation) == len(stanza.items)
+    lines = []
+    for idx, (_line_id, text, repeat) in enumerate(stanza.items):
+        lines.append({
+            'ru': text, 'rom': '', 'wfw': [], 'note': '',
+            'translation': translation[idx] if aligned else '',
+            'repeatCount': repeat
+        })
+
+    notes = []
+    for note in entry.get('notes') if isinstance(entry.get('notes'), list) else []:
+        if isinstance(note, dict) and (note.get('phrase') or note.get('explanation')):
+            notes.append({'phrase': str(note.get('phrase') or '').strip(),
+                          'explanation': str(note.get('explanation') or '').strip()})
+
+    return {
+        'lines': lines,
+        # A translation that does not split into the stanza's lines is still shown, as one passage.
+        'stanzaTranslation': '' if aligned else '\n'.join(t for t in translation if t),
+        'stanzaMeaning': clean_summary(entry.get('meaning')),
+        'stanzaNotes': notes[:4]
+    }
+
+
+def rehydrate_stanzas(parsed: dict, plan: LyricPlan) -> dict:
+    """Stanza-mode counterpart of rehydrate(): rebuilds every section from the per-stanza entries."""
+    entries = _stanza_entries(parsed)
+    model_sections = parsed.get('sections') if isinstance(parsed.get('sections'), list) else []
+    numbers = stanza_numbers(plan)
+
+    sections = []
+    meta_by_number = {}
+    missing = set()
+    for idx, (stanza, number) in enumerate(zip(plan.stanzas, numbers)):
+        if not stanza.header and number in meta_by_number:
+            label, sec_type = meta_by_number[number]
+        else:
+            label, sec_type = _section_meta(model_sections, idx, stanza)
+            meta_by_number.setdefault(number, (label, sec_type))
+
+        entry = entries.get(number)
+        if entry is None:
+            missing.add(number)
+            entry = {}
+        section = build_stanza(entry, stanza)
+        is_chorus = sec_type == 'chorus'
+        for line in section['lines']:
+            line['isChorus'] = is_chorus
+        section.update({'sectionType': sec_type, 'sectionLabel': label, 'isChorus': is_chorus})
+        sections.append(section)
+
+    parsed.pop('stanzas', None)
+    parsed['sections'] = sections
+    parsed['mode'] = 'stanza'
+    parsed['_missingLines'] = sum(len(plan.stanzas[i].items) for i, n in enumerate(numbers) if n in missing)
+    parsed['_glossMismatches'] = 0
     return parsed

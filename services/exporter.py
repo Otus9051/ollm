@@ -71,16 +71,25 @@ def build_standalone_html(
             wfw_html = "\n    ".join(wfw_pairs)
             note_html = f'\n  <div class="note">// {note_text}</div>' if note_text else ''
 
+            rom_html = f'\n  <div class="rom">{rom_text}</div>' if rom_text else ''
+            wfw_block = f'\n  <div class="wfw">\n    {wfw_html}\n  </div>' if wfw_pairs else ''
+            trans_html = f'\n  <div class="translation">{trans_text}</div>' if trans_text else ''
             lines_html.append(f"""<div class="{line_class}">
-  <div class="ru">{orig_text}{rep_badge}</div>
-  <div class="rom">{rom_text}</div>
-  <div class="wfw">
-    {wfw_html}
-  </div>
-  <div class="translation">{trans_text}</div>{note_html}
+  <div class="ru">{orig_text}{rep_badge}</div>{rom_html}{wfw_block}{trans_html}{note_html}
 </div>""")
 
-        sections_html.append(f"""<div class="{sec_class}">{sec_label}</div>\n""" + "\n\n".join(lines_html))
+        stanza_extra = ''
+        if sec.get('stanzaTranslation'):
+            stanza_extra += f'\n<div class="stanza-passage">{_esc(sec.get("stanzaTranslation")).replace(chr(10), "<br>")}</div>'
+        if sec.get('stanzaMeaning'):
+            stanza_extra += f'\n<p class="stanza-meaning">{_esc(sec.get("stanzaMeaning"))}</p>'
+        stanza_notes = [n for n in (sec.get('stanzaNotes') or []) if isinstance(n, dict)]
+        if stanza_notes:
+            stanza_extra += '\n<ul class="stanza-notes">' + ''.join(
+                f'<li><strong>{_esc(n.get("phrase"))}</strong> — {_esc(n.get("explanation"))}</li>' for n in stanza_notes
+            ) + '</ul>'
+
+        sections_html.append(f"""<div class="{sec_class}">{sec_label}</div>\n""" + "\n\n".join(lines_html) + stanza_extra)
 
     all_sections = "\n\n".join(sections_html)
 
@@ -299,6 +308,11 @@ def build_standalone_html(
   .overview .summary {{ font-size: 1.08rem; line-height: 1.6; }}
   .overview .themes {{ display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }}
   .overview .theme-tag {{ font-family: monospace; font-size: 0.74rem; padding: 0.2rem 0.6rem; border-radius: 999px; color: var(--accent-warm); border: 1px solid var(--accent-warm); }}
+  .stanza-meaning {{ margin: 0.4rem 0 0.6rem; line-height: 1.65; }}
+  .stanza-passage {{ margin: 0.4rem 0; line-height: 1.7; }}
+  .stanza-notes {{ list-style: none; margin: 0 0 1.6rem; padding: 0; font-size: 0.95rem; color: var(--muted); }}
+  .stanza-notes li {{ margin-bottom: 0.3rem; }}
+  .stanza-notes strong {{ color: var(--accent-warm); font-weight: 500; }}
   footer .context-p {{ margin-bottom: 1rem; font-style: italic; }}
 </style>
 </head>
