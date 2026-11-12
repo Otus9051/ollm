@@ -32,6 +32,9 @@ GEMINI_API_KEY=your_gemini_api_key_here
 GROQ_API_KEY=your_groq_api_key_here
 OPENROUTER_API_KEY=your_openrouter_api_key_here
 NVBUILD_API_KEY=your_nvidia_build_api_key_here
+# Optional
+LASTFM_API_KEY=your_lastfm_api_key_here
+LASTFM_USERNAME=your_lastfm_username
 ```
 *(At least one API key is required. `GEMINI_API_KEY` is used by default for Gemini 3.5 Flash Lite).*
 
@@ -91,6 +94,7 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 - **Anki Deck Export**: One card per key word, shown in its lyric line with the word blanked out and neural audio of the line on the answer side (`.apkg`; falls back to a tab-separated file without `genanki`).
 
 ### 6. 🧭 Workflow Helpers
+- **Last.fm**: With `LASTFM_API_KEY` and `LASTFM_USERNAME` set, the track you are playing (or played last) is filled in on page load and its lyrics are looked up; a **Now playing** button refreshes it. Only public scrobble data is read.
 - **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key), falling back to Better Lyrics (cached songs only unless `BETTERLYRICS_API_KEY` is set).
 - **Live rendering**: The lyrics are drawn as soon as the request starts and each line fills in as the model finishes it.
 - **Song overview**: A short summary of what the song is about and a row of theme tags sit above the lyrics.
@@ -194,7 +198,9 @@ ollm/
 │   ├── dictionary.py       # Wiktionary academic word inspector service
 │   ├── exporter.py         # Standalone publication-ready HTML export generator
 │   ├── linguistics.py      # Per-language split of work between local tools and the model
-│   ├── lyrics_lookup.py    # LRCLIB lyrics lookup
+│   ├── lyrics_lookup.py    # Lyrics lookup (LRCLIB, Better Lyrics) with YouTube Music title resolution
+│   ├── translit.py         # Latin <-> Cyrillic conversion for lyrics search
+│   ├── lastfm.py           # Last.fm now-playing / last-played track
 │   └── anki.py             # Anki deck (.apkg / TSV) export
 ├── routes/
 │   ├── main.py             # Index and health check endpoints
@@ -202,7 +208,7 @@ ollm/
 │   ├── translate.py        # SSE streaming translation & provider testing endpoints
 │   ├── tts.py              # Neural audio streaming endpoint
 │   ├── dictionary.py       # Word inspector dictionary endpoint
-│   ├── lyrics.py           # Lyrics lookup endpoint
+│   ├── lyrics.py           # Lyrics lookup and Last.fm now-playing endpoints
 │   └── export.py           # HTML and Anki export endpoints
 ├── templates/
 │   └── index.html          # Web interface, workbench, tabs, and modals

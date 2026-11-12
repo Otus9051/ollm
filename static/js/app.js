@@ -415,43 +415,82 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   const btnFindLyrics = document.getElementById('btnFindLyrics');
-  if (btnFindLyrics) {
-    btnFindLyrics.addEventListener('click', async () => {
-      const title = songTitleInput.value.trim();
-      const artist = artistInput.value.trim();
-      if (!title) {
-        showToast('Enter the song title (and ideally the artist) first.');
-        songTitleInput.focus();
+  const btnNowPlaying = document.getElementById('btnNowPlaying');
+
+  // Looks up lyrics for the title / artist in the form. Returns true when lyrics were filled in.
+  async function findLyrics({ confirmReplace = true } = {}) {
+    const title = songTitleInput.value.trim();
+    const artist = artistInput.value.trim();
+    if (!title) {
+      showToast('Enter the song title (and ideally the artist) first.');
+      songTitleInput.focus();
+      return false;
+    }
+    if (confirmReplace && lyricsInput.value.trim() && !confirm('Replace the lyrics currently in the box?')) return false;
+
+    if (btnFindLyrics) btnFindLyrics.disabled = true;
+    try {
+      const res = await fetch(`/api/find-lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&lang=${encodeURIComponent(languageSelect.value)}`);
+      const data = await res.json();
+      if (data.found) {
+        lyricsInput.value = data.lyrics;
+        if (data.transliterated) {
+          // Found under its native spelling: use that for the translation and research too.
+          if (data.title) songTitleInput.value = data.title;
+          if (data.artist) artistInput.value = data.artist;
+        } else if (!artist && data.artist) {
+          artistInput.value = data.artist;
+        }
+        updateCompressionStats();
+        updateLiveTokenCount();
+        showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} on ${data.source || 'LRCLIB'} — check it is the right song.`);
+        return true;
+      }
+      showToast(data.message || 'No lyrics found.');
+    } catch (e) {
+      showToast(`Lyrics lookup failed: ${e.message}`);
+    } finally {
+      if (btnFindLyrics) btnFindLyrics.disabled = false;
+    }
+    return false;
+  }
+
+  if (btnFindLyrics) btnFindLyrics.addEventListener('click', () => findLyrics());
+
+  // Last.fm: fill in the track being played (or played last) and fetch its lyrics.
+  // `automatic` is the page-load pull, which never overwrites anything already typed.
+  async function pullNowPlaying({ automatic = false } = {}) {
+    const formIsEmpty = !songTitleInput.value.trim() && !artistInput.value.trim() && !lyricsInput.value.trim();
+    if (automatic && !formIsEmpty) return;
+    if (btnNowPlaying) btnNowPlaying.disabled = true;
+    try {
+      const res = await fetch('/api/now-playing');
+      const track = await res.json();
+      if (!track.found) {
+        if (!automatic) showToast(track.message || 'Nothing found on Last.fm.');
         return;
       }
-      if (lyricsInput.value.trim() && !confirm('Replace the lyrics currently in the box?')) return;
+      const sameSong = songTitleInput.value.trim() === track.title && artistInput.value.trim() === track.artist;
+      if (!automatic && !sameSong && lyricsInput.value.trim()
+          && !confirm(`Replace the current song with "${track.title}" by ${track.artist}?`)) return;
 
-      btnFindLyrics.disabled = true;
-      try {
-        const res = await fetch(`/api/find-lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&lang=${encodeURIComponent(languageSelect.value)}`);
-        const data = await res.json();
-        if (data.found) {
-          lyricsInput.value = data.lyrics;
-          if (data.transliterated) {
-            // Found under its native spelling: use that for the translation and research too.
-            if (data.title) songTitleInput.value = data.title;
-            if (data.artist) artistInput.value = data.artist;
-          } else if (!artist && data.artist) {
-            artistInput.value = data.artist;
-          }
-          updateCompressionStats();
-          updateLiveTokenCount();
-          showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} on ${data.source || 'LRCLIB'} — check it is the right song.`);
-        } else {
-          showToast(data.message || 'No lyrics found.');
-        }
-      } catch (e) {
-        showToast(`Lyrics lookup failed: ${e.message}`);
-      } finally {
-        btnFindLyrics.disabled = false;
+      songTitleInput.value = track.title;
+      artistInput.value = track.artist;
+      if (!sameSong) lyricsInput.value = '';
+      updateCompressionStats();
+      updateLiveTokenCount();
+      const found = await findLyrics({ confirmReplace: false });
+      if (!found) {
+        showToast(`${track.nowPlaying ? 'Now playing' : 'Last played'}: "${track.title}" by ${track.artist} — no lyrics found, paste them in.`);
       }
-    });
+    } catch (e) {
+      if (!automatic) showToast(`Last.fm lookup failed: ${e.message}`);
+    } finally {
+      if (btnNowPlaying) btnNowPlaying.disabled = false;
+    }
   }
+
+  if (btnNowPlaying) btnNowPlaying.addEventListener('click', () => pullNowPlaying());
 
   function updateCompressionStats() {
     const isEnabled = !chkRepeatCompression || chkRepeatCompression.checked;
@@ -1640,6 +1679,11 @@ document.addEventListener('DOMContentLoaded', () => {
   fetch('/api/health')
     .then(res => res.json())
     .then(health => {
+      // Last.fm is optional: show its button and pull the current track only when it is configured.
+      if (health.hasLastfm && btnNowPlaying) {
+        btnNowPlaying.style.display = '';
+        pullNowPlaying({ automatic: true });
+      }
       if (!setupBanner) return;
       const hasKey = health.hasGeminiKey || health.hasGroqKey || health.hasOpenRouterKey || health.hasNvidiaKey;
       if (!hasKey) {

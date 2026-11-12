@@ -109,3 +109,16 @@ def test_latin_typed_russian_titles_get_cyrillic_spellings():
     assert cyrillic_candidates('Привет') == []            # already Cyrillic
     assert cyrillic_candidates('Hola', 'Spanish') == []   # not a Cyrillic-script language
     assert similar('Рушана', 'Rushana') > 0.9 and similar('Сова', 'Rushana') < 0.7
+
+
+def test_lastfm_recent_track_is_parsed():
+    from services.lastfm import parse_recent_track
+    playing = {'recenttracks': {'track': [
+        {'name': 'Крутится земля', 'artist': {'#text': 'Рушана'}, 'album': {'#text': 'Альбом'}, '@attr': {'nowplaying': 'true'}},
+        {'name': 'Older', 'artist': {'#text': 'Someone'}, 'date': {'uts': '1700000000'}},
+    ]}}
+    assert parse_recent_track(playing) == {
+        'title': 'Крутится земля', 'artist': 'Рушана', 'album': 'Альбом', 'nowPlaying': True, 'playedAt': None}
+    single = {'recenttracks': {'track': {'name': 'Solo', 'artist': {'#text': 'A'}, 'date': {'uts': '1700000000'}}}}
+    assert parse_recent_track(single)['nowPlaying'] is False and parse_recent_track(single)['playedAt'] == 1700000000
+    assert parse_recent_track({'recenttracks': {'track': []}}) is None
