@@ -4,6 +4,7 @@ from services.providers import repair_and_parse_json
 from services.exporter import build_standalone_html
 from services.search import is_music_related_text, resolve_lang_code
 from services.anki import build_cards, build_tsv
+from services.lyrics_lookup import ttml_to_text
 from services.prompts import build_lean_prompt, build_response_schema
 from services import morphology
 
@@ -84,3 +85,17 @@ def test_punctuation_is_stripped_from_tokens():
     line = {'ru': 'me, you', 'wfw': [['me,', 'I,', 'pron', 'me,'], ['you', 'you', 'pron', 'you']]}
     morphology.enrich_line(line, None)
     assert line['wfw'][0]['orig'] == 'me' and line['wfw'][0]['gloss'] == 'I' and line['wfw'][0]['lemma'] == 'me'
+
+
+def test_ttml_is_flattened_to_sectioned_plain_lines():
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+        '<head><metadata><songwriter>Somebody</songwriter></metadata></head><body>'
+        '<div itunes:songPart="Verse"><p begin="1.0"><span begin="1.0">Hel</span><span begin="1.2">lo</span> '
+        '<span begin="1.5">there</span></p><p begin="2.0">second<br/>half</p></div>'
+        '<div itunes:songPart="Chorus"><p begin="3.0"><span>la</span> <span>la</span></p></div>'
+        '</body></tt>'
+    )
+    assert ttml_to_text(ttml) == '[Verse]\nHello there\nsecond half\n\n[Chorus]\nla la'
+    assert ttml_to_text('not xml') == ''
+    assert ttml_to_text('<!DOCTYPE x [<!ENTITY a "b">]><tt/>') == ''

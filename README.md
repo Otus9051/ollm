@@ -91,7 +91,7 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 - **Anki Deck Export**: One card per key word, shown in its lyric line with the word blanked out and neural audio of the line on the answer side (`.apkg`; falls back to a tab-separated file without `genanki`).
 
 ### 6. 🧭 Workflow Helpers
-- **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key).
+- **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key), falling back to Better Lyrics (cached songs only unless `BETTERLYRICS_API_KEY` is set).
 - **Live rendering**: The song appears immediately and each line fills in as the model finishes it.
 - **Saved translations**: Finished translations are kept in the browser and can be reopened or deleted from the History panel.
 - **Auto-detect**: With *Other / Auto-detect* selected, the model reports the language and the voice and dictionary follow it.

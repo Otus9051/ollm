@@ -1,13 +1,22 @@
 """
-Lyrics lookup through LRCLIB (https://lrclib.net), a free, keyless lyrics database.
+Lyrics lookup.
+
+LRCLIB (https://lrclib.net), a free, keyless lyrics database, is asked first.
+Better Lyrics (the YouTube Music extension's service) is the fallback: it
+answers with Apple-style TTML, which is flattened to plain lines here. Without
+an API key Better Lyrics only serves songs it already has cached.
 """
 
+import re
 import json
+import xml.etree.ElementTree as ET
 import urllib.request
 import urllib.error
 import urllib.parse
+from config import BETTERLYRICS_API_KEY
 
 LRCLIB_BASE = 'https://lrclib.net/api'
+BETTER_LYRICS_URL = 'https://lyrics-api.boidu.dev/getLyrics'
 HEADERS = {'User-Agent': 'OLLM/1.0 (lyric study tool)'}
 
 
@@ -25,8 +34,78 @@ def _as_result(record: dict):
         'title': record.get('trackName') or '',
         'artist': record.get('artistName') or '',
         'album': record.get('albumName') or '',
-        'lyrics': lyrics
+        'lyrics': lyrics,
+        'source': 'LRCLIB'
     }
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit('}', 1)[-1]
+
+
+def ttml_to_text(ttml: str) -> str:
+    """
+    Flattens a TTML lyrics document to plain text: one sung line per row, a blank
+    line between sections, and a [Verse] / [Chorus] header where the document
+    names the section. Returns '' for anything that is not readable TTML.
+    """
+    if not ttml or '<!DOCTYPE' in ttml or '<!ENTITY' in ttml:
+        return ''
+    try:
+        root = ET.fromstring(ttml)
+    except ET.ParseError:
+        return ''
+
+    body = next((el for el in root.iter() if _local_name(el.tag) == 'body'), None)
+    if body is None:
+        return ''
+
+    def line_text(p) -> str:
+        parts = []
+
+        def walk(el):
+            if _local_name(el.tag) == 'br':
+                parts.append(' ')
+            if el.text:
+                parts.append(el.text)
+            for child in el:
+                walk(child)
+                if child.tail:
+                    parts.append(child.tail)
+
+        walk(p)
+        return re.sub(r'\s+', ' ', ''.join(parts)).strip()
+
+    stanzas = []
+    divs = [el for el in body.iter() if _local_name(el.tag) == 'div'] or [body]
+    for div in divs:
+        lines = [line_text(p) for p in div.iter() if _local_name(p.tag) == 'p']
+        lines = [ln for ln in lines if ln]
+        if not lines:
+            continue
+        part = next((v for k, v in div.attrib.items() if _local_name(k) == 'songPart'), '')
+        header = [f'[{part}]'] if part else []
+        stanzas.append('\n'.join(header + lines))
+    return '\n\n'.join(stanzas)
+
+
+def _find_on_better_lyrics(artist: str, title: str):
+    params = {'s': title}
+    if artist:
+        params['a'] = artist
+    headers = dict(HEADERS, Accept='application/json')
+    if BETTERLYRICS_API_KEY:
+        headers['X-API-Key'] = BETTERLYRICS_API_KEY
+    req = urllib.request.Request(f'{BETTER_LYRICS_URL}?{urllib.parse.urlencode(params)}', headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError:
+        return None   # 404 = no match; 401 = not cached and no API key configured
+    lyrics = ttml_to_text(data.get('ttml') or '')
+    if not lyrics:
+        return None
+    return {'title': title, 'artist': artist, 'album': '', 'lyrics': lyrics, 'source': 'Better Lyrics'}
 
 
 def find_lyrics(artist: str, title: str) -> dict:
@@ -62,6 +141,17 @@ def find_lyrics(artist: str, title: str) -> dict:
             if result:
                 return dict(result, found=True)
     except Exception as e:
-        return {'found': False, 'message': f'Lyrics lookup failed: {e}'}
+        lrclib_error = e
+    else:
+        lrclib_error = None
 
-    return {'found': False, 'message': 'No lyrics found for that title and artist on LRCLIB.'}
+    try:
+        result = _find_on_better_lyrics(artist, title)
+        if result:
+            return dict(result, found=True)
+    except Exception as e:
+        print(f"! Better Lyrics lookup error: {e}")
+
+    if lrclib_error:
+        return {'found': False, 'message': f'Lyrics lookup failed: {lrclib_error}'}
+    return {'found': False, 'message': 'No lyrics found for that title and artist (LRCLIB, Better Lyrics).'}

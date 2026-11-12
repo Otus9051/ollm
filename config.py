@@ -12,6 +12,8 @@ GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
 GROQ_API_KEY = os.getenv('GROQ_API_KEY')
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 NVBUILD_API_KEY = os.getenv('NVBUILD_API_KEY')
+# Optional: without it the Better Lyrics fallback only finds songs that service has cached.
+BETTERLYRICS_API_KEY = os.getenv('BETTERLYRICS_API_KEY')
 
 # NVIDIA Build model IDs look like OpenRouter's ("vendor/model"), so the catalog
 # and the frontend carry them with this prefix to keep the providers apart.

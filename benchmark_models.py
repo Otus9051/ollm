@@ -75,6 +75,11 @@ DEFAULT_MODELS = [
     ('nvbuild:mistralai/mistral-large-4-1t-a52b', NVBUILD_API_KEY),
     ('nvbuild:nvidia/nemotron-3-super-120b-a12b', NVBUILD_API_KEY),
     ('nvbuild:nvidia/nemotron-3-ultra-550b-a55b', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-nano-3-30b-a3b', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-3.5-bolt-e4b', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-3.5-lightning-30b-a3b', NVBUILD_API_KEY),
+    ('nvbuild:nvidia/nemotron-4-340b-instruct', NVBUILD_API_KEY),
     ('nvbuild:openai/gpt-oss-20b', NVBUILD_API_KEY),
     ('nvbuild:moonshotai/kimi-k2.6', NVBUILD_API_KEY),
 ]

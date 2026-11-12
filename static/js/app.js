@@ -435,7 +435,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (!artist && data.artist) artistInput.value = data.artist;
           updateCompressionStats();
           updateLiveTokenCount();
-          showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} — check it is the right song.`);
+          showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} on ${data.source || 'LRCLIB'} — check it is the right song.`);
         } else {
           showToast(data.message || 'No lyrics found.');
         }
