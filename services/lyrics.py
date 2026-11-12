@@ -298,6 +298,44 @@ def build_skeleton(plan: LyricPlan) -> list:
     ]
 
 
+def clean_summary(value) -> str:
+    return re.sub(r'\s+', ' ', str(value or '')).strip()
+
+
+def clean_themes(value) -> list:
+    """Up to six short, distinct theme tags."""
+    if not isinstance(value, list):
+        return []
+    tags = []
+    for item in value:
+        tag = re.sub(r'\s+', ' ', str(item or '')).strip(' #.,;').lower()
+        if tag and len(tag) <= 40 and tag not in tags:
+            tags.append(tag)
+    return tags[:6]
+
+
+_SUMMARY_RE = re.compile(r'"summary"\s*:\s*("(?:[^"\\]|\\.)*")')
+_THEMES_RE = re.compile(r'"themes"\s*:\s*(\[[^\]]*\])')
+
+
+def extract_stream_meta(text: str) -> dict:
+    """Reads the summary and theme tags out of a reply that is still streaming, once each is complete."""
+    meta = {}
+    match = _SUMMARY_RE.search(text)
+    if match:
+        try:
+            meta['summary'] = clean_summary(json.loads(match.group(1)))
+        except ValueError:
+            pass
+    match = _THEMES_RE.search(text)
+    if match:
+        try:
+            meta['themes'] = clean_themes(json.loads(match.group(1)))
+        except ValueError:
+            pass
+    return meta
+
+
 class LineStreamParser:
     """
     Pulls finished objects out of the "lines" array while the model's JSON is

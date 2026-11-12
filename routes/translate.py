@@ -13,7 +13,8 @@ from services.morphology import enrich_with_local_morphology, enrich_line, get_a
 from services.linguistics import get_profile, tokenize_line, romanize_line
 from services.lyrics import (
     prepare_lyrics, format_lyrics_for_prompt, rehydrate, build_line, build_skeleton,
-    find_gloss_mismatches, apply_gloss_repair, count_missing_lines, LineStreamParser
+    find_gloss_mismatches, apply_gloss_repair, count_missing_lines, LineStreamParser,
+    extract_stream_meta, clean_summary, clean_themes
 )
 from services.prompts import build_lean_prompt, build_repair_prompt, build_response_schema, PROMPT_VERSION
 from services.cache import make_cache_key, cache_get, cache_put
@@ -122,6 +123,10 @@ def translate_stream():
                 yield _sse({'type': 'complete', 'data': cached})
                 return
 
+        # First thing on the wire: the song's own text, so the browser can draw the
+        # lyrics immediately and fill each line in as research and the model finish.
+        yield _sse({'type': 'skeleton', 'language': language, 'sections': build_skeleton(plan)})
+
         # Research Grounding Phase
         research_dossier = ""
         if enable_context:
@@ -186,9 +191,6 @@ def translate_stream():
             yield _sse({'type': 'error', 'message': setup_error})
             return
 
-        # Let the browser draw the song (original text) now and fill lines in as they arrive.
-        yield _sse({'type': 'skeleton', 'language': language, 'sections': build_skeleton(plan)})
-
         line_texts = {line_id: text for stanza in plan.stanzas for line_id, text, _r in stanza.items}
         line_parser = LineStreamParser()
         analyzer = get_analyzer(language)
@@ -206,10 +208,19 @@ def translate_stream():
                 yield _sse({'type': 'reset'})
             full_text = ""
             usage = None
+            head_text = ""
+            meta_sent = False
             for event in generator:
                 e_type = event.get('type')
                 if e_type == 'chunk':
                     yield _sse(event)
+                    # The summary and themes come before the lines: show them as soon as they are complete.
+                    if not meta_sent:
+                        head_text += event.get('text', '')
+                        meta = extract_stream_meta(head_text)
+                        if meta.get('summary') and (meta.get('themes') or '"lines"' in head_text):
+                            meta_sent = True
+                            yield _sse(dict(meta, type='meta'))
                     for entry in line_parser.feed(event.get('text', '')):
                         try:
                             line_id = int(str(entry.get('i')).strip())
@@ -221,6 +232,7 @@ def translate_stream():
                         yield _sse({'type': 'line', 'id': line_id, 'line': enrich_line(line, analyzer)})
                 elif e_type == 'reset':
                     line_parser.reset()
+                    head_text, meta_sent = "", False
                     yield _sse(event)
                 elif e_type == 'status':
                     yield _sse(event)
@@ -292,6 +304,8 @@ def translate_stream():
             parsed['language'] = detected if (detect_language and detected) else language
             if usage:
                 parsed['_usage'] = usage
+            parsed['summary'] = clean_summary(parsed.get('summary'))
+            parsed['themes'] = clean_themes(parsed.get('themes'))
             if not isinstance(parsed.get('songTitle'), dict):
                 parsed['songTitle'] = {}
             if not isinstance(parsed.get('artist'), dict):

@@ -92,7 +92,9 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 
 ### 6. 🧭 Workflow Helpers
 - **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key), falling back to Better Lyrics (cached songs only unless `BETTERLYRICS_API_KEY` is set).
-- **Live rendering**: The song appears immediately and each line fills in as the model finishes it.
+- **Live rendering**: The lyrics are drawn as soon as the request starts and each line fills in as the model finishes it.
+- **Song overview**: A short summary of what the song is about and a row of theme tags sit above the lyrics.
+- **Latin-keyboard search**: A Russian or Ukrainian title typed in Latin letters (`Krutitsya Zemlya`) is looked up under its Cyrillic spelling.
 - **Saved translations**: Finished translations are kept in the browser and can be reopened or deleted from the History panel.
 - **Auto-detect**: With *Other / Auto-detect* selected, the model reports the language and the voice and dictionary follow it.
 - **Rarer words first**: Key vocabulary is ranked by real word frequency (`wordfreq`), rarest first.

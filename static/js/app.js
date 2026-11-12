@@ -428,11 +428,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
       btnFindLyrics.disabled = true;
       try {
-        const res = await fetch(`/api/find-lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`);
+        const res = await fetch(`/api/find-lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&lang=${encodeURIComponent(languageSelect.value)}`);
         const data = await res.json();
         if (data.found) {
           lyricsInput.value = data.lyrics;
-          if (!artist && data.artist) artistInput.value = data.artist;
+          if (data.transliterated) {
+            // Found under its native spelling: use that for the translation and research too.
+            if (data.title) songTitleInput.value = data.title;
+            if (data.artist) artistInput.value = data.artist;
+          } else if (!artist && data.artist) {
+            artistInput.value = data.artist;
+          }
           updateCompressionStats();
           updateLiveTokenCount();
           showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} on ${data.source || 'LRCLIB'} — check it is the right song.`);
@@ -785,6 +791,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 sawSkeleton = true;
                 renderSkeleton(eventData);
                 resultsWrapper.scrollIntoView({ behavior: 'smooth' });
+              } else if (eventData.type === 'meta') {
+                renderOverview(eventData.summary, eventData.themes);
               } else if (eventData.type === 'line') {
                 applyStreamedLine(eventData.id, eventData.line);
               } else if (eventData.type === 'reset') {
@@ -869,6 +877,27 @@ document.addEventListener('DOMContentLoaded', () => {
   function setResultsComplete(isComplete) {
     if (learningTabsSection) learningTabsSection.style.display = isComplete ? '' : 'none';
     if (exportToolbar) exportToolbar.style.display = isComplete ? '' : 'none';
+  }
+
+  const songOverview = document.getElementById('songOverview');
+  const songSummary = document.getElementById('songSummary');
+  const songThemes = document.getElementById('songThemes');
+
+  // Short "what this song is about" paragraph and theme tags above the lyrics.
+  function renderOverview(summary, themes) {
+    if (!songOverview) return;
+    const tags = Array.isArray(themes) ? themes.filter(Boolean) : [];
+    songSummary.textContent = summary || '';
+    songSummary.style.display = summary ? '' : 'none';
+    songThemes.innerHTML = '';
+    tags.forEach(tag => {
+      const li = document.createElement('li');
+      li.className = 'theme-tag';
+      li.textContent = tag;
+      songThemes.appendChild(li);
+    });
+    songThemes.style.display = tags.length ? '' : 'none';
+    songOverview.style.display = (summary || tags.length) ? '' : 'none';
   }
 
   function buildSectionLabel(label, isChorus) {
@@ -987,6 +1016,7 @@ document.addEventListener('DOMContentLoaded', () => {
     resultTitle.textContent = songTitleInput.value.trim() || 'Translating…';
     resultSubtitle.textContent = `${artistInput.value.trim() ? artistInput.value.trim() + ' // ' : ''}translating line by line // ${skeleton.language || ''}`;
     breakdownSectionsContainer.innerHTML = '';
+    renderOverview('', []);
 
     (skeleton.sections || []).forEach(section => {
       breakdownSectionsContainer.appendChild(buildSectionLabel(section.sectionLabel || '· · ·', section.isChorus));
@@ -1031,6 +1061,7 @@ document.addEventListener('DOMContentLoaded', () => {
       : `line-by-line breakdown // ${data.language || 'Russian'} → romanized → word-for-word → natural`;
 
     breakdownSectionsContainer.innerHTML = '';
+    renderOverview(data.summary, data.themes);
 
     (data.sections || []).forEach(section => {
       const secLabel = section.sectionLabel || section.sectionType || 'Section';
@@ -1286,6 +1317,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const title = data.songTitle?.orig || 'Song';
     const en = data.songTitle?.en ? ` — «${data.songTitle.en}»` : '';
     let md = `# ${title}${en}\n\n`;
+    if (data.summary) md += `${data.summary}\n\n`;
+    if (data.themes && data.themes.length > 0) md += `**Themes:** ${data.themes.join(', ')}\n\n`;
 
     (data.sections || []).forEach(sec => {
       md += `### ${sec.sectionLabel}\n\n`;

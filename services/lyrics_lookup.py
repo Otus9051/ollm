@@ -14,6 +14,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from config import BETTERLYRICS_API_KEY
+from services.translit import cyrillic_candidates, similar
 
 LRCLIB_BASE = 'https://lrclib.net/api'
 BETTER_LYRICS_URL = 'https://lyrics-api.boidu.dev/getLyrics'
@@ -108,10 +109,38 @@ def _find_on_better_lyrics(artist: str, title: str):
     return {'title': title, 'artist': artist, 'album': '', 'lyrics': lyrics, 'source': 'Better Lyrics'}
 
 
-def find_lyrics(artist: str, title: str) -> dict:
+def _find_by_cyrillic_spelling(artist: str, title: str, language: str):
+    """
+    For a title typed in Latin letters, searches LRCLIB under its likely Cyrillic
+    spellings. The typed artist is not converted: each hit's artist is romanized
+    and compared with it instead, so a wrong guess cannot return another band's song.
+    """
+    for candidate in cyrillic_candidates(title, language):
+        records = _get_json(f"{LRCLIB_BASE}/search?{urllib.parse.urlencode({'track_name': candidate})}")
+        best, best_score = None, 0.0
+        for record in records if isinstance(records, list) else []:
+            if record.get('instrumental') or not (record.get('plainLyrics') or '').strip():
+                continue
+            title_score = similar(record.get('trackName') or '', candidate)
+            if title_score < 0.8:
+                continue
+            artist_score = similar(record.get('artistName') or '', artist) if artist else 1.0
+            if artist and artist_score < 0.7:
+                continue
+            score = title_score + artist_score
+            if score > best_score:
+                best, best_score = record, score
+        if best:
+            return dict(_as_result(best), transliterated=True)
+    return None
+
+
+def find_lyrics(artist: str, title: str, language: str = '') -> dict:
     """
     Looks a song up by title (and artist, if given). Returns
-    {"found": True, "title", "artist", "album", "lyrics"} or {"found": False, "message"}.
+    {"found": True, "title", "artist", "album", "lyrics", "source"} or {"found": False, "message"}.
+    language lets a Russian / Ukrainian title typed in Latin letters be found
+    under its Cyrillic spelling.
     """
     title = (title or '').strip()
     artist = (artist or '').strip()
@@ -140,6 +169,10 @@ def find_lyrics(artist: str, title: str) -> dict:
             result = _as_result(record)
             if result:
                 return dict(result, found=True)
+
+        result = _find_by_cyrillic_spelling(artist, title, language)
+        if result:
+            return dict(result, found=True)
     except Exception as e:
         lrclib_error = e
     else:

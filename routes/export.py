@@ -31,7 +31,9 @@ def export_html_endpoint():
         sections=sections,
         case_glossary=case_glossary,
         cultural_context=cultural_context,
-        theme=theme
+        theme=theme,
+        summary=str(req_data.get('summary') or ''),
+        themes=req_data.get('themes')
     )
 
     safe_title = urllib.parse.quote(title_orig.replace(' ', '_'))

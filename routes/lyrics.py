@@ -12,4 +12,5 @@ lyrics_bp = Blueprint('lyrics', __name__)
 def find_lyrics_endpoint():
     artist = request.args.get('artist', '')
     title = request.args.get('title', '')
-    return jsonify(find_lyrics(artist, title))
+    language = request.args.get('lang', '')
+    return jsonify(find_lyrics(artist, title, language))

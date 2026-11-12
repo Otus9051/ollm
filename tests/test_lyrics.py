@@ -123,3 +123,13 @@ def test_line_stream_parser_emits_lines_as_they_complete():
     assert [entry['i'] for entry in seen] == [1, 2]
     assert seen[0]['g'][1] == 'b ] } " q'
     assert parser.finished
+
+
+def test_summary_and_themes_are_read_from_a_partial_stream():
+    from services.lyrics import extract_stream_meta, clean_themes
+    partial = '{"songTitle":{"en":"X"},"summary":"A man walks home and says \\"wait\\" to winter.","themes":["Winter"," longing ","winter"],"sections":[{"la'
+    meta = extract_stream_meta(partial)
+    assert meta['summary'] == 'A man walks home and says "wait" to winter.'
+    assert meta['themes'] == ['winter', 'longing']
+    assert extract_stream_meta('{"summary":"still being wri') == {}
+    assert clean_themes('not a list') == []

@@ -19,7 +19,9 @@ def build_standalone_html(
     sections: list = None,
     case_glossary: list = None,
     cultural_context: str = '',
-    theme: str = 'dark'
+    theme: str = 'dark',
+    summary: str = '',
+    themes: list = None
 ) -> str:
     sections = sections if isinstance(sections, list) else []
     case_glossary = case_glossary if isinstance(case_glossary, list) else []
@@ -81,6 +83,14 @@ def build_standalone_html(
         sections_html.append(f"""<div class="{sec_class}">{sec_label}</div>\n""" + "\n\n".join(lines_html))
 
     all_sections = "\n\n".join(sections_html)
+
+    overview_parts = []
+    if summary:
+        overview_parts.append(f'<p class="summary">{_esc(summary)}</p>')
+    theme_tags = [t for t in (themes if isinstance(themes, list) else []) if str(t or '').strip()]
+    if theme_tags:
+        overview_parts.append('<div class="themes">' + ''.join(f'<span class="theme-tag">{_esc(t)}</span>' for t in theme_tags) + '</div>')
+    overview_html = f'<section class="overview">{"".join(overview_parts)}</section>' if overview_parts else ''
 
     glossary_lines = []
     for item in case_glossary:
@@ -285,6 +295,10 @@ def build_standalone_html(
   }}
 
   footer p {{ margin-bottom: 0.5rem; }}
+  .overview {{ margin: 0 0 2rem; padding: 1rem 1.2rem; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent-warm); border-radius: 4px; }}
+  .overview .summary {{ font-size: 1.08rem; line-height: 1.6; }}
+  .overview .themes {{ display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }}
+  .overview .theme-tag {{ font-family: monospace; font-size: 0.74rem; padding: 0.2rem 0.6rem; border-radius: 999px; color: var(--accent-warm); border: 1px solid var(--accent-warm); }}
   footer .context-p {{ margin-bottom: 1rem; font-style: italic; }}
 </style>
 </head>
@@ -301,6 +315,8 @@ def build_standalone_html(
   <div class="legend-item"><div class="dot dot-wfw"></div><span>Word-for-word Morphology (Click words)</span></div>
   <div class="legend-item"><div class="dot dot-tr"></div><span>Natural Translation</span></div>
 </div>
+
+{overview_html}
 
 {all_sections}
 

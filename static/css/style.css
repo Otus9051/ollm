@@ -1587,3 +1587,39 @@ button.word-pair {
     max-width: none;
   }
 }
+
+/* Song overview: short summary and theme tags above the lyrics */
+.song-overview {
+  margin-bottom: 1.8rem;
+  padding: 1rem 1.2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-warm);
+  border-radius: var(--radius);
+}
+.song-summary {
+  font-size: 1.08rem;
+  line-height: 1.6;
+  color: var(--text-bright);
+}
+.theme-tags {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.8rem;
+  padding: 0;
+}
+.song-summary[style*="display: none"] + .theme-tags {
+  margin-top: 0;
+}
+.theme-tag {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.03em;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  color: var(--accent-warm);
+  background: rgba(var(--accent-warm-rgb), 0.12);
+  border: 1px solid rgba(var(--accent-warm-rgb), 0.35);
+}

@@ -99,3 +99,13 @@ def test_ttml_is_flattened_to_sectioned_plain_lines():
     assert ttml_to_text(ttml) == '[Verse]\nHello there\nsecond half\n\n[Chorus]\nla la'
     assert ttml_to_text('not xml') == ''
     assert ttml_to_text('<!DOCTYPE x [<!ENTITY a "b">]><tt/>') == ''
+
+
+def test_latin_typed_russian_titles_get_cyrillic_spellings():
+    from services.translit import cyrillic_candidates, similar
+    assert cyrillic_candidates('Krutitsya Zemlya')[0] == 'крутится земля'
+    assert 'любовь' in cyrillic_candidates('Lyubov')
+    assert cyrillic_candidates('Belyy sneg')[0] == 'белый снег'
+    assert cyrillic_candidates('Привет') == []            # already Cyrillic
+    assert cyrillic_candidates('Hola', 'Spanish') == []   # not a Cyrillic-script language
+    assert similar('Рушана', 'Rushana') > 0.9 and similar('Сова', 'Rushana') < 0.7
