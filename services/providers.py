@@ -9,8 +9,8 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from config import (
-    GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, GEMINI_THINKING_LEVEL,
-    is_groq_model, is_openrouter_model
+    GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY, NVBUILD_PREFIX,
+    GEMINI_THINKING_LEVEL, is_groq_model, is_openrouter_model
 )
 from services.prompts import SYSTEM_PROMPT
 
@@ -19,6 +19,17 @@ try:
     has_json_repair = True
 except Exception:
     has_json_repair = False
+
+
+NVBUILD_BASE_URL = 'https://integrate.api.nvidia.com/v1'
+
+# The NVIDIA catalog mixes chat models with embedding, safety, vision, code, and
+# other special-purpose models that cannot do this task; these ID fragments hide them.
+NVBUILD_EXCLUDED_FRAGMENTS = (
+    'embed', 'guard', 'safety', 'clip', 'parse', 'reward', 'detector', 'deplot', 'kosmos',
+    'vila', 'neva', 'fuyu', 'cosmos', 'calibration', 'topic-control', 'code', 'coder',
+    'vision', '-vl', 'riva', 'chatqa', 'retriever', 'ising'
+)
 
 
 def has_json_repair_available() -> bool:
@@ -70,7 +81,7 @@ def repair_and_parse_json(raw_text: str) -> dict:
 
 # Request fields that not every OpenAI-compatible server accepts. If a request
 # is rejected with HTTP 400 they are dropped and the request is retried once.
-OPTIONAL_PAYLOAD_KEYS = ('response_format', 'stream_options', 'reasoning', 'reasoning_effort')
+OPTIONAL_PAYLOAD_KEYS = ('response_format', 'stream_options', 'reasoning', 'reasoning_effort', 'max_tokens')
 
 
 def _chat_messages(prompt: str) -> list:
@@ -210,6 +221,27 @@ def stream_groq(model: str, api_key: str, prompt: str):
     }
     yield from _stream_openai_compatible(
         'https://api.groq.com/openai/v1/chat/completions', headers, payload, "Groq"
+    )
+
+
+def stream_nvidia(model: str, api_key: str, prompt: str):
+    """Streams SSE chunks from NVIDIA Build (build.nvidia.com), an OpenAI-compatible API."""
+    payload = {
+        "model": model[len(NVBUILD_PREFIX):] if model.startswith(NVBUILD_PREFIX) else model,
+        "messages": _chat_messages(prompt),
+        "temperature": 0.2,
+        "stream": True,
+        # Many NVIDIA-hosted models default to a ~1k-token reply, which truncates a song.
+        "max_tokens": 8192,
+        "stream_options": {"include_usage": True}
+    }
+    headers = {
+        'Authorization': f'Bearer {api_key}',
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream'
+    }
+    yield from _stream_openai_compatible(
+        f'{NVBUILD_BASE_URL}/chat/completions', headers, payload, "NVIDIA Build", timeout=120
     )
 
 
@@ -388,7 +420,28 @@ def fetch_dynamic_models() -> list:
                 {"id": "nvidia/nemotron-3.5-lightning:free", "name": "Free: NVIDIA Nemotron 3.5 Lightning", "provider": "OpenRouter Free", "desc": "Free Fast Inference"}
             ])
 
-    # 2. Groq Models
+    # 2. NVIDIA Build Models
+    if NVBUILD_API_KEY:
+        try:
+            req = urllib.request.Request(
+                f'{NVBUILD_BASE_URL}/models',
+                headers={'Authorization': f'Bearer {NVBUILD_API_KEY}'}
+            )
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+            for m_id in sorted(m.get('id', '') for m in data.get('data', [])):
+                if not m_id or any(frag in m_id.lower() for frag in NVBUILD_EXCLUDED_FRAGMENTS):
+                    continue
+                models_list.append({
+                    "id": f"{NVBUILD_PREFIX}{m_id}",
+                    "name": f"NVIDIA: {m_id}",
+                    "provider": "NVIDIA Build",
+                    "desc": "NVIDIA-hosted model"
+                })
+        except Exception as e:
+            print(f"! NVIDIA Build models error: {e}")
+
+    # 3. Groq Models
     if GROQ_API_KEY:
         models_list.extend([
             {"id": "qwen/qwen3.6-27b", "name": "Groq: Qwen 3.6 27B", "provider": "Groq", "desc": "Fast Multilingual Inference"},
@@ -397,7 +450,7 @@ def fetch_dynamic_models() -> list:
             {"id": "groq/compound", "name": "Groq: Compound", "provider": "Groq", "desc": "Groq Router Model"}
         ])
 
-    # 3. Gemini Models
+    # 4. Gemini Models
     if GEMINI_API_KEY:
         models_list.extend([
             {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash Lite (Fast & Efficient)", "provider": "Google Gemini", "desc": "Ultra-fast ~2s latency with high rate limits"},

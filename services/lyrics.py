@@ -9,6 +9,7 @@ the text.
 """
 
 import re
+import json
 from dataclasses import dataclass, field
 
 CHORUS_KEYWORDS = re.compile(
@@ -236,6 +237,108 @@ def apply_gloss_repair(parsed: dict, plan: LyricPlan, repair: dict) -> None:
         entry['g'] = aligned
 
 
+def build_line(entry: dict, line_id: int, text: str, plan: LyricPlan, romanizer=None):
+    """Builds one display line from the model's entry for it. Returns (line, gloss_mismatched)."""
+    words = plan.tokens.get(line_id)
+    mismatched = False
+    if words:
+        wfw, mismatched = _build_wfw(entry, words)
+    else:
+        wfw = entry.get('wfw')
+        wfw = [list(t) if isinstance(t, (list, tuple)) else t for t in wfw] if isinstance(wfw, list) else []
+
+    if romanizer:
+        rom = romanizer(text, words or [])
+    else:
+        rom = str(entry.get('rom') or '')
+
+    return {
+        'ru': text,
+        'rom': rom,
+        'wfw': wfw,
+        'translation': str(entry.get('tr') or entry.get('translation') or ''),
+        'note': str(entry.get('note') or '')
+    }, mismatched
+
+
+def build_skeleton(plan: LyricPlan) -> list:
+    """The song's structure with original text only, sent to the browser before the model answers."""
+    return [
+        {
+            'sectionLabel': stanza.header,
+            'isChorus': bool(stanza.header and CHORUS_KEYWORDS.search(stanza.header)),
+            'lines': [{'id': line_id, 'ru': text, 'repeatCount': repeat} for line_id, text, repeat in stanza.items]
+        }
+        for stanza in plan.stanzas
+    ]
+
+
+class LineStreamParser:
+    """
+    Pulls finished objects out of the "lines" array while the model's JSON is
+    still streaming, so each line can be shown as soon as it is complete.
+    """
+    _LINES_KEY = re.compile(r'"lines"\s*:\s*\[')
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.buffer = ''
+        self.pos = None        # scan position inside the lines array; None until it starts
+        self.depth = 0
+        self.in_string = False
+        self.escaped = False
+        self.obj_start = None
+        self.finished = False
+
+    def feed(self, text: str) -> list:
+        """Adds streamed text and returns the line objects completed by it."""
+        if self.finished:
+            return []
+        self.buffer += text
+        if self.pos is None:
+            match = self._LINES_KEY.search(self.buffer)
+            if not match:
+                return []
+            self.pos = match.end()
+
+        completed = []
+        buf = self.buffer
+        i = self.pos
+        while i < len(buf):
+            ch = buf[i]
+            if self.in_string:
+                if self.escaped:
+                    self.escaped = False
+                elif ch == '\\':
+                    self.escaped = True
+                elif ch == '"':
+                    self.in_string = False
+            elif ch == '"':
+                self.in_string = True
+            elif ch in '{[':
+                if ch == '{' and self.depth == 0:
+                    self.obj_start = i
+                self.depth += 1
+            elif ch in '}]':
+                if self.depth == 0:
+                    self.finished = True   # the closing bracket of the lines array
+                    break
+                self.depth -= 1
+                if self.depth == 0 and self.obj_start is not None:
+                    try:
+                        obj = json.loads(buf[self.obj_start:i + 1])
+                        if isinstance(obj, dict):
+                            completed.append(obj)
+                    except ValueError:
+                        pass
+                    self.obj_start = None
+            i += 1
+        self.pos = i
+        return completed
+
+
 def rehydrate(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
     """
     Rebuilds the full sections -> lines structure the rest of the app expects
@@ -279,29 +382,12 @@ def rehydrate(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
             if entry is None:
                 missing.add(line_id)
                 entry = {}
-            words = plan.tokens.get(line_id)
-            if words:
-                wfw, mismatched = _build_wfw(entry, words)
-                if mismatched:
-                    mismatched_ids.add(line_id)
-            else:
-                wfw = entry.get('wfw')
-                wfw = [list(t) if isinstance(t, (list, tuple)) else t for t in wfw] if isinstance(wfw, list) else []
-
-            if romanizer:
-                rom = romanizer(text, words or [])
-            else:
-                rom = str(entry.get('rom') or '')
-
-            lines.append({
-                'ru': text,
-                'rom': rom,
-                'wfw': wfw,
-                'translation': str(entry.get('tr') or entry.get('translation') or ''),
-                'note': str(entry.get('note') or ''),
-                'isChorus': is_chorus,
-                'repeatCount': repeat
-            })
+            line, mismatched = build_line(entry, line_id, text, plan, romanizer)
+            if mismatched:
+                mismatched_ids.add(line_id)
+            line['isChorus'] = is_chorus
+            line['repeatCount'] = repeat
+            lines.append(line)
         sections.append({
             'sectionType': sec_type,
             'sectionLabel': label,

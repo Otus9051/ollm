@@ -5,6 +5,8 @@ Supports Edge Neural TTS with fallback to gTTS.
 
 import io
 import asyncio
+import threading
+from collections import OrderedDict
 from config import LANG_DEFAULT_VOICE, VALID_VOICES
 
 # Initialize Edge Neural TTS and gTTS
@@ -20,7 +22,26 @@ try:
 except Exception:
     has_gtts = False
 
-TTS_CACHE = {}
+# Least-recently-used cache of generated clips (a line of audio is roughly 10-40 KB)
+TTS_CACHE = OrderedDict()
+TTS_CACHE_MAX = 300
+_TTS_LOCK = threading.Lock()
+
+
+def _cache_get(key: str):
+    with _TTS_LOCK:
+        audio = TTS_CACHE.get(key)
+        if audio is not None:
+            TTS_CACHE.move_to_end(key)
+        return audio
+
+
+def _cache_put(key: str, audio: bytes) -> None:
+    with _TTS_LOCK:
+        TTS_CACHE[key] = audio
+        TTS_CACHE.move_to_end(key)
+        while len(TTS_CACHE) > TTS_CACHE_MAX:
+            TTS_CACHE.popitem(last=False)
 
 
 def has_edge_tts_available() -> bool:
@@ -48,8 +69,9 @@ def generate_audio(text: str, lang: str = 'Russian', voice_req: str = '') -> tup
     voice = VALID_VOICES.get(voice_req, default_v)
 
     cache_key = f"{voice}_{text}"
-    if cache_key in TTS_CACHE:
-        return TTS_CACHE[cache_key], None
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached, None
 
     if has_edge_tts:
         try:
@@ -63,7 +85,7 @@ def generate_audio(text: str, lang: str = 'Russian', voice_req: str = '') -> tup
 
             audio_bytes = asyncio.run(generate_edge())
             if audio_bytes and len(audio_bytes) > 200:
-                TTS_CACHE[cache_key] = audio_bytes
+                _cache_put(cache_key, audio_bytes)
                 return audio_bytes, None
         except Exception as e:
             print(f"! edge-tts fallback ({voice}): {e}")
@@ -90,7 +112,7 @@ def generate_audio(text: str, lang: str = 'Russian', voice_req: str = '') -> tup
             fp = io.BytesIO()
             tts_obj.write_to_fp(fp)
             audio_bytes = fp.getvalue()
-            TTS_CACHE[cache_key] = audio_bytes
+            _cache_put(cache_key, audio_bytes)
             return audio_bytes, None
         except Exception as e:
             print(f"! gTTS error: {e}")

@@ -671,6 +671,7 @@ document.addEventListener('DOMContentLoaded', () => {
       let accumulatedText = '';
       let streamHasCompleted = false;
       let reportedUsage = null;
+      let sawSkeleton = false;
 
       while (true) {
         const { value, done } = await reader.read();
@@ -711,6 +712,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     terminalConsole.scrollTop = terminalConsole.scrollHeight;
                   }
                 }
+              } else if (eventData.type === 'skeleton') {
+                sawSkeleton = true;
+                renderSkeleton(eventData);
+                resultsWrapper.scrollIntoView({ behavior: 'smooth' });
+              } else if (eventData.type === 'line') {
+                applyStreamedLine(eventData.id, eventData.line);
               } else if (eventData.type === 'reset') {
                 // A provider attempt failed mid-stream; discard its partial output.
                 accumulatedText = '';
@@ -723,7 +730,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 streamHasCompleted = true;
                 const result = eventData.data;
                 currentBreakdownData = result;
-                renderBreakdown(result);
+                // Lines were already on screen while streaming: don't yank the viewport.
+                renderBreakdown(result, { scroll: !sawSkeleton });
                 saveSongToHistory(result);
                 if (btnRegenerate) btnRegenerate.style.display = result._cached ? 'inline-flex' : 'none';
 
@@ -757,6 +765,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
 
+      if (!streamHasCompleted && sawSkeleton) {
+        // Keep whatever lines arrived, but they are not a finished result.
+        streamingSkeleton = null;
+      }
+
       if (!streamHasCompleted && !accumulatedText) {
         showErrorAlert('No stream chunks received from model. Please verify that the selected provider is responsive.');
       }
@@ -780,7 +793,162 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // 4. RENDER BREAKDOWN
   // =========================================================================
-  function renderBreakdown(data) {
+  const learningTabsSection = document.querySelector('.learning-tabs');
+  const exportToolbar = document.querySelector('.export-toolbar');
+
+  // Tools that only make sense for a finished translation
+  function setResultsComplete(isComplete) {
+    if (learningTabsSection) learningTabsSection.style.display = isComplete ? '' : 'none';
+    if (exportToolbar) exportToolbar.style.display = isComplete ? '' : 'none';
+  }
+
+  function buildSectionLabel(label, isChorus) {
+    const el = document.createElement('div');
+    el.className = isChorus ? 'section-label chorus' : 'section-label';
+    el.textContent = label;
+    return el;
+  }
+
+  // One lyric line: original + audio, romanization, word-for-word, translation, note.
+  // A line with no translation yet (still streaming) is rendered as pending.
+  function buildLineBlock(line, isChorus, language) {
+    const origText = line.ru || line.orig || '';
+    const romText = line.rom || '';
+    const transText = line.translation || line.en || line.natural || line.trans || line.english || '';
+    const noteText = line.note || '';
+    const repCount = line.repeatCount || 1;
+
+    const lineBlock = document.createElement('div');
+    lineBlock.className = isChorus ? 'line-block chorus-line' : 'line-block';
+    if (line.pending) lineBlock.classList.add('pending');
+
+    const lineHeaderRow = document.createElement('div');
+    lineHeaderRow.className = 'line-header-row';
+
+    const ruEl = document.createElement('div');
+    ruEl.className = 'ru';
+    ruEl.textContent = origText;
+
+    if (repCount > 1) {
+      const repBadge = document.createElement('span');
+      repBadge.className = 'repeat-badge';
+      repBadge.textContent = `×${repCount}`;
+      repBadge.title = `This line repeats ${repCount} times in this section`;
+      ruEl.appendChild(repBadge);
+    }
+
+    const audioBtn = document.createElement('button');
+    audioBtn.className = 'audio-btn';
+    audioBtn.title = 'Listen with Microsoft Neural Voice';
+    audioBtn.textContent = '🔊';
+    audioBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playNeuralAudio(origText, audioBtn);
+    });
+
+    lineHeaderRow.appendChild(ruEl);
+    lineHeaderRow.appendChild(audioBtn);
+    lineBlock.appendChild(lineHeaderRow);
+
+    if (romText) {
+      const romEl = document.createElement('div');
+      romEl.className = 'rom';
+      romEl.textContent = romText;
+      lineBlock.appendChild(romEl);
+    }
+
+    const wfwTokens = line.wfw || [];
+    if (wfwTokens.length > 0) {
+      const wfwEl = document.createElement('div');
+      wfwEl.className = 'wfw';
+
+      wfwTokens.forEach(token => {
+        const pairEl = document.createElement('span');
+        pairEl.className = 'word-pair';
+        pairEl.title = 'Click for Wiktionary dictionary & morphology';
+
+        const origSpan = document.createElement('span');
+        origSpan.className = 'orig';
+        origSpan.textContent = token.orig || '';
+
+        const transSpan = document.createElement('span');
+        transSpan.className = 'gloss';
+        transSpan.textContent = token.trans || token.gloss || token.grammar || '';
+
+        pairEl.appendChild(origSpan);
+        pairEl.appendChild(document.createTextNode(' '));
+        pairEl.appendChild(transSpan);
+
+        pairEl.addEventListener('click', () => {
+          openWordInspector(token, language || 'Russian');
+        });
+
+        wfwEl.appendChild(pairEl);
+      });
+
+      lineBlock.appendChild(wfwEl);
+    }
+
+    if (transText) {
+      const trEl = document.createElement('div');
+      trEl.className = 'translation';
+      trEl.textContent = transText;
+      lineBlock.appendChild(trEl);
+    }
+
+    if (noteText) {
+      const noteEl = document.createElement('div');
+      noteEl.className = 'note';
+      noteEl.textContent = `// ${noteText}`;
+      lineBlock.appendChild(noteEl);
+    }
+
+    return lineBlock;
+  }
+
+  // Draws the song's original text as soon as the request starts; lines are
+  // filled in by applyStreamedLine() as the model finishes each one.
+  let streamingSkeleton = null;
+
+  function renderSkeleton(skeleton) {
+    streamingSkeleton = skeleton;
+    resultTitle.textContent = songTitleInput.value.trim() || 'Translating…';
+    resultSubtitle.textContent = `${artistInput.value.trim() ? artistInput.value.trim() + ' // ' : ''}translating line by line // ${skeleton.language || ''}`;
+    breakdownSectionsContainer.innerHTML = '';
+
+    (skeleton.sections || []).forEach(section => {
+      breakdownSectionsContainer.appendChild(buildSectionLabel(section.sectionLabel || '· · ·', section.isChorus));
+      (section.lines || []).forEach(line => {
+        const block = buildLineBlock({ ru: line.ru, repeatCount: line.repeatCount, pending: true }, section.isChorus, skeleton.language);
+        block.dataset.lineId = line.id;
+        block.dataset.repeat = line.repeatCount || 1;
+        block.dataset.chorus = section.isChorus ? '1' : '';
+        breakdownSectionsContainer.appendChild(block);
+      });
+    });
+
+    setResultsComplete(false);
+    if (btnRegenerate) btnRegenerate.style.display = 'none';
+    resultsWrapper.style.display = 'block';
+  }
+
+  function applyStreamedLine(lineId, line) {
+    if (!streamingSkeleton) return;
+    breakdownSectionsContainer.querySelectorAll(`[data-line-id="${Number(lineId)}"]`).forEach(oldBlock => {
+      const block = buildLineBlock(
+        { ...line, repeatCount: Number(oldBlock.dataset.repeat) || 1 },
+        oldBlock.dataset.chorus === '1',
+        streamingSkeleton.language
+      );
+      block.dataset.lineId = oldBlock.dataset.lineId;
+      block.dataset.repeat = oldBlock.dataset.repeat;
+      block.dataset.chorus = oldBlock.dataset.chorus;
+      oldBlock.replaceWith(block);
+    });
+  }
+
+  function renderBreakdown(data, { scroll = true } = {}) {
+    streamingSkeleton = null;
     const titleOrig = data.songTitle?.orig || songTitleInput.value || 'Song Breakdown';
     const titleEn = data.songTitle?.en || '';
     const artistOrig = data.artist?.orig || artistInput.value || '';
@@ -792,116 +960,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     breakdownSectionsContainer.innerHTML = '';
 
-    const sections = data.sections || [];
-    sections.forEach(section => {
+    (data.sections || []).forEach(section => {
       const secLabel = section.sectionLabel || section.sectionType || 'Section';
       const isChorusSec = section.sectionType === 'chorus' || section.isChorus || /припев|chorus/i.test(secLabel);
+      breakdownSectionsContainer.appendChild(buildSectionLabel(secLabel, isChorusSec));
 
-      const secLabelEl = document.createElement('div');
-      secLabelEl.className = isChorusSec ? 'section-label chorus' : 'section-label';
-      secLabelEl.textContent = secLabel;
-      breakdownSectionsContainer.appendChild(secLabelEl);
-
-      const lines = section.lines || [];
-      lines.forEach(line => {
-        const origText = line.ru || line.orig || '';
-        const romText = line.rom || '';
-        const transText = line.translation || line.en || line.natural || line.trans || line.english || '';
-        const noteText = line.note || '';
-        const repCount = line.repeatCount || 1;
-        const isChorusLine = line.isChorus || isChorusSec;
-
-        const lineBlock = document.createElement('div');
-        lineBlock.className = isChorusLine ? 'line-block chorus-line' : 'line-block';
-
-        const lineHeaderRow = document.createElement('div');
-        lineHeaderRow.className = 'line-header-row';
-
-        const ruEl = document.createElement('div');
-        ruEl.className = 'ru';
-        ruEl.textContent = origText;
-
-        if (repCount > 1) {
-          const repBadge = document.createElement('span');
-          repBadge.className = 'repeat-badge';
-          repBadge.textContent = `×${repCount}`;
-          repBadge.title = `This line repeats ${repCount} times in this section`;
-          ruEl.appendChild(repBadge);
-        }
-
-        const audioBtn = document.createElement('button');
-        audioBtn.className = 'audio-btn';
-        audioBtn.title = 'Listen with Microsoft Neural Voice';
-        audioBtn.innerHTML = '🔊';
-        audioBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          playNeuralAudio(origText, audioBtn);
-        });
-
-        lineHeaderRow.appendChild(ruEl);
-        lineHeaderRow.appendChild(audioBtn);
-        lineBlock.appendChild(lineHeaderRow);
-
-        if (romText) {
-          const romEl = document.createElement('div');
-          romEl.className = 'rom';
-          romEl.textContent = romText;
-          lineBlock.appendChild(romEl);
-        }
-
-        const wfwTokens = line.wfw || [];
-        if (wfwTokens.length > 0) {
-          const wfwEl = document.createElement('div');
-          wfwEl.className = 'wfw';
-
-          wfwTokens.forEach(token => {
-            const pairEl = document.createElement('span');
-            pairEl.className = 'word-pair';
-            pairEl.title = 'Click for Wiktionary dictionary & morphology';
-
-            const origSpan = document.createElement('span');
-            origSpan.className = 'orig';
-            origSpan.textContent = token.orig || '';
-
-            const transSpan = document.createElement('span');
-            transSpan.className = 'gloss';
-            transSpan.textContent = token.trans || token.gloss || token.grammar || '';
-
-            pairEl.appendChild(origSpan);
-            pairEl.appendChild(document.createTextNode(' '));
-            pairEl.appendChild(transSpan);
-
-            pairEl.addEventListener('click', () => {
-              openWordInspector(token, data.language || 'Russian');
-            });
-
-            wfwEl.appendChild(pairEl);
-          });
-
-          lineBlock.appendChild(wfwEl);
-        }
-
-        if (transText) {
-          const trEl = document.createElement('div');
-          trEl.className = 'translation';
-          trEl.textContent = transText;
-          lineBlock.appendChild(trEl);
-        }
-
-        if (noteText) {
-          const noteEl = document.createElement('div');
-          noteEl.className = 'note';
-          noteEl.textContent = `// ${noteText}`;
-          lineBlock.appendChild(noteEl);
-        }
-
-        breakdownSectionsContainer.appendChild(lineBlock);
+      (section.lines || []).forEach(line => {
+        breakdownSectionsContainer.appendChild(buildLineBlock(line, line.isChorus || isChorusSec, data.language));
       });
     });
 
     renderLearningTools(data);
+    setResultsComplete(true);
     resultsWrapper.style.display = 'block';
-    resultsWrapper.scrollIntoView({ behavior: 'smooth' });
+    if (scroll) resultsWrapper.scrollIntoView({ behavior: 'smooth' });
   }
 
   // =========================================================================
@@ -1236,6 +1308,19 @@ document.addEventListener('DOMContentLoaded', () => {
             orGroup.appendChild(opt);
           });
           modelSelect.appendChild(orGroup);
+        }
+
+        const nvidiaModels = data.models.filter(m => m.provider === 'NVIDIA Build');
+        if (nvidiaModels.length > 0) {
+          const nvidiaGroup = document.createElement('optgroup');
+          nvidiaGroup.label = '🟩 NVIDIA Build';
+          nvidiaModels.forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m.id;
+            opt.textContent = m.name;
+            nvidiaGroup.appendChild(opt);
+          });
+          modelSelect.appendChild(nvidiaGroup);
         }
 
         if (groqModels.length > 0) {

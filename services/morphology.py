@@ -76,6 +76,80 @@ def readable_grammar(tag):
     return ' '.join(parts)
 
 
+def enrich_line(line: dict, analyzer=None, word_gloss_map: dict = None) -> dict:
+    """
+    Normalizes one line's word-for-word tokens into dicts (orig, gloss, grammar,
+    lemma, trans), applying pymorphy3 when an analyzer is given. Collects
+    word -> gloss pairs into word_gloss_map for the vocabulary list.
+    """
+    if word_gloss_map is None:
+        word_gloss_map = {}
+    orig_text = line.get('ru') or line.get('orig') or ''
+    if not line.get('translation'):
+        line['translation'] = line.get('en') or line.get('natural') or line.get('trans') or ''
+
+    existing_wfw = line.get('wfw', [])
+    enriched_wfw = []
+    if existing_wfw and isinstance(existing_wfw, list):
+        for item in existing_wfw:
+            w_orig = ''
+            w_en = ''
+            w_gram = ''
+            w_lemma = ''
+
+            if isinstance(item, list):
+                w_orig = str(item[0]).strip() if len(item) > 0 else ''
+                w_en = str(item[1]).strip() if len(item) > 1 else ''
+                w_gram = str(item[2]).strip() if len(item) > 2 else ''
+                w_lemma = str(item[3]).strip() if len(item) > 3 else w_orig
+            elif isinstance(item, dict):
+                w_orig = str(item.get('orig', '')).strip()
+                w_en = str(item.get('gloss', '') or item.get('trans', '')).strip()
+                w_gram = str(item.get('grammar', '') or item.get('pos', '')).strip()
+                w_lemma = str(item.get('lemma', '')).strip() or w_orig
+            else:
+                continue
+
+            # Models often leave punctuation attached ("меня,"); it breaks
+            # morphological parsing, dictionary lookup, and vocabulary matching.
+            w_orig = EDGE_PUNCT.sub('', w_orig)
+            w_lemma = EDGE_PUNCT.sub('', w_lemma)
+            w_en = w_en.strip(' ,.;:!?…')
+
+            if not w_orig:
+                continue
+
+            if analyzer:
+                p = analyzer.parse(w_orig)[0]
+                gtag = readable_grammar(p.tag)
+                gram_final = gtag or w_gram
+                enriched_wfw.append({
+                    'orig': w_orig,
+                    'trans': f"{w_en} [{gram_final}]" if gram_final else w_en,
+                    'gloss': w_en,
+                    'lemma': p.normal_form or w_lemma,
+                    'grammar': gram_final
+                })
+                word_gloss_map[w_orig.lower()] = w_en
+                word_gloss_map[p.normal_form.lower()] = w_en
+            else:
+                enriched_wfw.append({
+                    'orig': w_orig,
+                    'trans': f"{w_en} [{w_gram}]" if w_gram else w_en,
+                    'gloss': w_en,
+                    'lemma': w_lemma or w_orig,
+                    'grammar': w_gram
+                })
+                word_gloss_map[w_orig.lower()] = w_en
+                if w_lemma:
+                    word_gloss_map[w_lemma.lower()] = w_en
+
+        line['wfw'] = enriched_wfw
+    elif analyzer:
+        line['wfw'] = local_annotate_line(orig_text, analyzer)
+    return line
+
+
 def generate_local_linguistics(result_data: dict, language: str = "Russian"):
     """Generates Case/Grammar Glossary, Key Vocabulary (with English translation), and Flashcards for any language."""
     analyzer = get_analyzer(language)
@@ -84,69 +158,7 @@ def generate_local_linguistics(result_data: dict, language: str = "Russian"):
     word_gloss_map = {}
     for section in result_data.get('sections', []):
         for line in section.get('lines', []):
-            orig_text = line.get('ru') or line.get('orig') or ''
-            if not line.get('translation'):
-                line['translation'] = line.get('en') or line.get('natural') or line.get('trans') or ''
-
-            existing_wfw = line.get('wfw', [])
-            enriched_wfw = []
-            if existing_wfw and isinstance(existing_wfw, list):
-                for item in existing_wfw:
-                    w_orig = ''
-                    w_en = ''
-                    w_gram = ''
-                    w_lemma = ''
-
-                    if isinstance(item, list):
-                        w_orig = str(item[0]).strip() if len(item) > 0 else ''
-                        w_en = str(item[1]).strip() if len(item) > 1 else ''
-                        w_gram = str(item[2]).strip() if len(item) > 2 else ''
-                        w_lemma = str(item[3]).strip() if len(item) > 3 else w_orig
-                    elif isinstance(item, dict):
-                        w_orig = str(item.get('orig', '')).strip()
-                        w_en = str(item.get('gloss', '') or item.get('trans', '')).strip()
-                        w_gram = str(item.get('grammar', '') or item.get('pos', '')).strip()
-                        w_lemma = str(item.get('lemma', '')).strip() or w_orig
-                    else:
-                        continue
-
-                    # Models often leave punctuation attached ("меня,"); it breaks
-                    # morphological parsing, dictionary lookup, and vocabulary matching.
-                    w_orig = EDGE_PUNCT.sub('', w_orig)
-                    w_lemma = EDGE_PUNCT.sub('', w_lemma)
-                    w_en = w_en.strip(' ,.;:!?…')
-
-                    if not w_orig:
-                        continue
-
-                    if analyzer:
-                        p = analyzer.parse(w_orig)[0]
-                        gtag = readable_grammar(p.tag)
-                        gram_final = gtag or w_gram
-                        enriched_wfw.append({
-                            'orig': w_orig,
-                            'trans': f"{w_en} [{gram_final}]" if gram_final else w_en,
-                            'gloss': w_en,
-                            'lemma': p.normal_form or w_lemma,
-                            'grammar': gram_final
-                        })
-                        word_gloss_map[w_orig.lower()] = w_en
-                        word_gloss_map[p.normal_form.lower()] = w_en
-                    else:
-                        enriched_wfw.append({
-                            'orig': w_orig,
-                            'trans': f"{w_en} [{w_gram}]" if w_gram else w_en,
-                            'gloss': w_en,
-                            'lemma': w_lemma or w_orig,
-                            'grammar': w_gram
-                        })
-                        word_gloss_map[w_orig.lower()] = w_en
-                        if w_lemma:
-                            word_gloss_map[w_lemma.lower()] = w_en
-
-                line['wfw'] = enriched_wfw
-            elif analyzer:
-                line['wfw'] = local_annotate_line(orig_text, analyzer)
+            enrich_line(line, analyzer, word_gloss_map)
 
     # 2. Extract Key Vocabulary & Flashcards
     if analyzer:

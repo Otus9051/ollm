@@ -29,6 +29,7 @@ Create a `.env` file in the root directory:
 GEMINI_API_KEY=your_gemini_api_key_here
 GROQ_API_KEY=your_groq_api_key_here
 OPENROUTER_API_KEY=your_openrouter_api_key_here
+NVBUILD_API_KEY=your_nvidia_build_api_key_here
 ```
 *(At least one API key is required. `GEMINI_API_KEY` is used by default for Gemini 3.5 Flash Lite).*
 
@@ -78,7 +79,7 @@ Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
 
 ### 4. 🤖 Multi-Provider & Custom Model Support
 - **Google Gemini**: Gemini 3.5 Flash Lite (*Default, lightning-fast, recommended*), Gemini 3.1 Flash Lite, Gemini 3.7 Flash, Gemini 3 Flash Preview.
-- **Groq, OpenRouter, Local/OpenAI-compatible**: Use basically any model provider you want.
+- **Groq, OpenRouter, NVIDIA Build, Local/OpenAI-compatible**: Use basically any model provider you want.
 
 Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked perfectly. Nemotron with OpenRouter Free hits token limits while thinking, Groq always hits token limits on free (8000 tokens simply is not enough for longer songs). Ollama/Local AI/custom OpenAI-compatible endpoints have not been tested so don't rely on them. I would personally recommend Gemini 3.5 Flash Lite.
 

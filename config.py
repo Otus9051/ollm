@@ -11,6 +11,11 @@ load_dotenv()
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
 GROQ_API_KEY = os.getenv('GROQ_API_KEY')
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
+NVBUILD_API_KEY = os.getenv('NVBUILD_API_KEY')
+
+# NVIDIA Build model IDs look like OpenRouter's ("vendor/model"), so the catalog
+# and the frontend carry them with this prefix to keep the providers apart.
+NVBUILD_PREFIX = 'nvbuild:'
 
 # Gemini thinking effort ('minimal', 'low', 'medium', 'high'). Thinking is billed as
 # output tokens; set to an empty string to leave the model's default untouched.
@@ -160,5 +165,11 @@ def is_groq_model(model_id: str) -> bool:
     return model_id in GROQ_KNOWN_MODELS or model_id.startswith('groq/')
 
 
+def is_nvbuild_model(model_id: str) -> bool:
+    return model_id.startswith(NVBUILD_PREFIX)
+
+
 def is_openrouter_model(model_id: str) -> bool:
+    if is_nvbuild_model(model_id):
+        return False
     return ':free' in model_id or ('/' in model_id and not is_groq_model(model_id))

@@ -4,13 +4,16 @@ Translation streaming and custom provider connection testing routes.
 
 import json
 from flask import Blueprint, request, jsonify, Response, stream_with_context
-from config import GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, is_openrouter_model, is_groq_model
+from config import (
+    GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY,
+    is_openrouter_model, is_groq_model, is_nvbuild_model
+)
 from services.search import assemble_research_dossier
-from services.morphology import enrich_with_local_morphology, get_analyzer
+from services.morphology import enrich_with_local_morphology, enrich_line, get_analyzer
 from services.linguistics import get_profile, tokenize_line, romanize_line
 from services.lyrics import (
-    prepare_lyrics, format_lyrics_for_prompt, rehydrate,
-    find_gloss_mismatches, apply_gloss_repair
+    prepare_lyrics, format_lyrics_for_prompt, rehydrate, build_line, build_skeleton,
+    find_gloss_mismatches, apply_gloss_repair, LineStreamParser
 )
 from services.prompts import build_lean_prompt, build_repair_prompt, build_response_schema, PROMPT_VERSION
 from services.cache import make_cache_key, cache_get, cache_put
@@ -18,6 +21,7 @@ from services.providers import (
     stream_custom_provider,
     stream_openrouter,
     stream_groq,
+    stream_nvidia,
     stream_gemini,
     test_custom_provider,
     repair_and_parse_json
@@ -163,6 +167,10 @@ def translate_stream():
                 return stream_custom_provider(endpoint, c_model, custom_api_key, prompt_text), None
             if (is_openrouter_model(model) or (not GEMINI_API_KEY and not GROQ_API_KEY and OPENROUTER_API_KEY)) and OPENROUTER_API_KEY:
                 return stream_openrouter(model, OPENROUTER_API_KEY, prompt_text), None
+            if is_nvbuild_model(model):
+                if not NVBUILD_API_KEY:
+                    return None, 'NVBUILD_API_KEY is not set in environment or .env file.'
+                return stream_nvidia(model, NVBUILD_API_KEY, prompt_text), None
             if is_groq_model(model) and GROQ_API_KEY:
                 return stream_groq(model, GROQ_API_KEY, prompt_text), None
             return stream_gemini(model, GEMINI_API_KEY, prompt_text, response_schema=schema), None
@@ -172,11 +180,32 @@ def translate_stream():
             yield _sse({'type': 'error', 'message': setup_error})
             return
 
+        # Let the browser draw the song (original text) now and fill lines in as they arrive.
+        yield _sse({'type': 'skeleton', 'language': language, 'sections': build_skeleton(plan)})
+
+        line_texts = {line_id: text for stanza in plan.stanzas for line_id, text, _r in stanza.items}
+        line_parser = LineStreamParser()
+        analyzer = get_analyzer(language)
+
         full_text = ""
         usage = None
         for event in generator:
             e_type = event.get('type')
-            if e_type in ('chunk', 'status', 'reset'):
+            if e_type == 'chunk':
+                yield _sse(event)
+                for entry in line_parser.feed(event.get('text', '')):
+                    try:
+                        line_id = int(str(entry.get('i')).strip())
+                    except (TypeError, ValueError):
+                        continue
+                    if line_id not in line_texts:
+                        continue
+                    line, _mismatched = build_line(entry, line_id, line_texts[line_id], plan, romanizer)
+                    yield _sse({'type': 'line', 'id': line_id, 'line': enrich_line(line, analyzer)})
+            elif e_type == 'reset':
+                line_parser.reset()
+                yield _sse(event)
+            elif e_type == 'status':
                 yield _sse(event)
             elif e_type == 'usage':
                 usage = {k: v for k, v in event.items() if k != 'type'}
@@ -199,9 +228,8 @@ def translate_stream():
             bad_ids = find_gloss_mismatches(parsed, plan)
             if bad_ids:
                 yield _sse({'type': 'status', 'message': f'Re-aligning word glosses for {len(bad_ids)} line(s)...'})
-                texts = {line_id: text for stanza in plan.stanzas for line_id, text, _r in stanza.items}
                 repair_prompt = build_repair_prompt(
-                    [(i, texts[i], [t['orig'] for t in plan.tokens[i]]) for i in bad_ids],
+                    [(i, line_texts[i], [t['orig'] for t in plan.tokens[i]]) for i in bad_ids],
                     language,
                     profile.morph_local
                 )
@@ -237,7 +265,7 @@ def translate_stream():
                 parsed['artist']['orig'] = artist
 
             # Local Morphology & Grammar Enrichment
-            if get_analyzer(language):
+            if analyzer:
                 yield _sse({'type': 'status', 'message': 'Annotating local morphology & case glossary with pymorphy3...'})
             enriched = enrich_with_local_morphology(parsed, language)
 

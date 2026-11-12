@@ -19,6 +19,7 @@ def tts_stream():
 
     audio_bytes, err = generate_audio(text=text, lang=lang, voice_req=voice_req)
     if audio_bytes:
-        return Response(audio_bytes, mimetype="audio/mpeg")
+        # The same text + voice always yields the same clip, so let the browser keep it.
+        return Response(audio_bytes, mimetype="audio/mpeg", headers={"Cache-Control": "private, max-age=604800"})
 
     return jsonify({"error": err or "TTS synthesis failed"}), 500

@@ -1347,3 +1347,24 @@ header.app-header .sub {
   opacity: 1;
   transform: translateY(0);
 }
+
+/* Lines still waiting for the model while a translation streams in */
+.line-block.pending .ru {
+  opacity: 0.55;
+}
+.line-block.pending::after {
+  content: 'translating…';
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 0.25rem;
+  animation: pending-pulse 1.4s ease-in-out infinite;
+}
+@keyframes pending-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .line-block.pending::after { animation: none; }
+}
