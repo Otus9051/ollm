@@ -15,6 +15,10 @@ NVBUILD_API_KEY = os.getenv('NVBUILD_API_KEY')
 # Optional: without it the Better Lyrics fallback only finds songs that service has cached.
 BETTERLYRICS_API_KEY = os.getenv('BETTERLYRICS_API_KEY')
 
+# Reasoning on NVIDIA-hosted models is off by default: it is slow and can consume the
+# whole reply. Set NVBUILD_THINKING=1 to leave each model's default in place.
+NVBUILD_THINKING = os.getenv('NVBUILD_THINKING', '0').strip().lower() in ('1', 'true', 'yes', 'on')
+
 # NVIDIA Build model IDs look like OpenRouter's ("vendor/model"), so the catalog
 # and the frontend carry them with this prefix to keep the providers apart.
 NVBUILD_PREFIX = 'nvbuild:'

@@ -9,7 +9,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from config import (
-    GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY, NVBUILD_PREFIX,
+    GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY, NVBUILD_PREFIX, NVBUILD_THINKING,
     GEMINI_THINKING_LEVEL, GROQ_KNOWN_MODELS, is_groq_model, is_openrouter_model
 )
 from services.prompts import SYSTEM_PROMPT
@@ -85,7 +85,7 @@ def repair_and_parse_json(raw_text: str) -> dict:
 
 # Request fields that not every OpenAI-compatible server accepts. If a request
 # is rejected with HTTP 400 they are dropped and the request is retried once.
-OPTIONAL_PAYLOAD_KEYS = ('response_format', 'stream_options', 'reasoning', 'reasoning_effort', 'max_tokens')
+OPTIONAL_PAYLOAD_KEYS = ('response_format', 'stream_options', 'reasoning', 'reasoning_effort', 'max_tokens', 'chat_template_kwargs')
 
 
 def _chat_messages(prompt: str) -> list:
@@ -115,25 +115,37 @@ def _stream_openai_compatible(url: str, headers: dict, payload: dict, label: str
     Streams chat-completion chunks from any OpenAI-compatible endpoint.
     Yields chunk / usage / status / reset / done / error events.
     """
-    attempts = [payload]
-    if any(k in payload for k in OPTIONAL_PAYLOAD_KEYS):
-        attempts.append({k: v for k, v in payload.items() if k not in OPTIONAL_PAYLOAD_KEYS})
+    can_simplify = any(k in payload for k in OPTIONAL_PAYLOAD_KEYS)
+    body = payload
+    retried_cut_off = False
 
-    for attempt_no, body in enumerate(attempts):
-        is_last = attempt_no == len(attempts) - 1
+    while True:
         req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), headers=headers)
         full_text = ""
         usage = None
+        finished = False
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 for chunk_data in _iter_sse_json(resp):
                     if isinstance(chunk_data.get('usage'), dict):
                         usage = chunk_data['usage']
                     choices = chunk_data.get('choices') or [{}]
+                    if choices[0].get('finish_reason'):
+                        finished = True
                     content_piece = (choices[0].get('delta') or {}).get('content') or ''
                     if content_piece:
                         full_text += content_piece
                         yield {"type": "chunk", "text": content_piece}
+
+            # A stream that stops without a finish_reason was cut off mid-reply.
+            # Ask once more rather than hand a truncated answer on as if it were whole.
+            if not finished and not retried_cut_off:
+                retried_cut_off = True
+                yield {"type": "status", "message": f"{label} stream was cut off, retrying..."}
+                if full_text:
+                    yield {"type": "reset"}
+                continue
+
             if usage:
                 details = usage.get('completion_tokens_details') or {}
                 yield {
@@ -147,7 +159,9 @@ def _stream_openai_compatible(url: str, headers: dict, payload: dict, label: str
             return
         except urllib.error.HTTPError as e:
             err_body = e.read().decode('utf-8', errors='ignore')
-            if e.code == 400 and not is_last and not full_text:
+            if e.code == 400 and can_simplify and not full_text:
+                can_simplify = False
+                body = {k: v for k, v in payload.items() if k not in OPTIONAL_PAYLOAD_KEYS}
                 yield {"type": "status", "message": f"{label} rejected optional request settings, retrying with a basic request..."}
                 continue
             yield {"type": "error", "message": f"{label} HTTP {e.code}: {err_body}"}
@@ -239,6 +253,11 @@ def stream_nvidia(model: str, api_key: str, prompt: str):
         "max_tokens": 8192,
         "stream_options": {"include_usage": True}
     }
+    if not NVBUILD_THINKING:
+        # Nemotron-style reasoning models otherwise spend the whole output budget on
+        # hidden reasoning and return an empty answer. This is the switch they honor
+        # (reasoning_effort and "/no_think" system prompts were tested and ignored).
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     headers = {
         'Authorization': f'Bearer {api_key}',
         'Content-Type': 'application/json',
@@ -270,8 +289,12 @@ def _gemini_generation_configs(response_schema: dict | None) -> list:
     return configs
 
 
-def stream_gemini(model: str, api_key: str, prompt: str, response_schema: dict | None = None):
-    """Streams SSE chunks from Google Gemini API with fallback cascade."""
+def stream_gemini(model: str, api_key: str, prompt: str, response_schema: dict | None = None,
+                  allow_fallback: bool = True):
+    """
+    Streams SSE chunks from Google Gemini API. If the requested model fails,
+    other Gemini models are tried in turn unless allow_fallback is False.
+    """
     if not api_key:
         yield {"type": "error", "message": "GEMINI_API_KEY is not set in environment or .env file."}
         return
@@ -279,12 +302,17 @@ def stream_gemini(model: str, api_key: str, prompt: str, response_schema: dict |
     gemini_models = [model, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.7-flash']
     seen = set()
     chosen_gemini = [m for m in gemini_models if not (m in seen or seen.add(m))]
+    if not allow_fallback:
+        chosen_gemini = [model]
     configs = _gemini_generation_configs(response_schema)
     config_idx = 0
     last_gemini_error = ""
 
     for current_model in chosen_gemini:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{current_model}:streamGenerateContent?alt=sse"
+        retried_cut_off = False
+        if current_model != model:
+            yield {"type": "status", "message": f"Answering with {current_model} instead of {model}."}
 
         while True:
             payload = {
@@ -299,6 +327,7 @@ def stream_gemini(model: str, api_key: str, prompt: str, response_schema: dict |
             # Reset per attempt so a failed partial stream never leaks into the next one.
             full_text = ""
             usage = None
+            finish_reason = None
             try:
                 with urllib.request.urlopen(req, timeout=80) as resp:
                     for data_chunk in _iter_sse_json(resp):
@@ -307,11 +336,26 @@ def stream_gemini(model: str, api_key: str, prompt: str, response_schema: dict |
                         candidates = data_chunk.get('candidates') or []
                         if not candidates:
                             continue
+                        finish_reason = candidates[0].get('finishReason') or finish_reason
                         for part in (candidates[0].get('content') or {}).get('parts') or []:
                             text_part = part.get('text') or ''
                             if text_part and not part.get('thought'):
                                 full_text += text_part
                                 yield {"type": "chunk", "text": text_part}
+
+                # No finishReason means the stream was cut off mid-reply: retry this
+                # model once, then move on, instead of accepting a truncated answer.
+                if not finish_reason:
+                    last_gemini_error = f"{current_model}: the response stream was cut off before the model finished."
+                    if full_text:
+                        yield {"type": "reset"}
+                    if not retried_cut_off:
+                        retried_cut_off = True
+                        yield {"type": "status", "message": f"{current_model} stream was cut off, retrying..."}
+                        continue
+                    yield {"type": "status", "message": f"{current_model} stream was cut off again."}
+                    break
+
                 if usage:
                     yield {
                         "type": "usage",

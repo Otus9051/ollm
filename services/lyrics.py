@@ -177,6 +177,31 @@ def _section_meta(model_sections, idx: int, stanza: Stanza):
     return label, sec_type
 
 
+def normalize_lines(parsed: dict) -> None:
+    """
+    A model that ignored the compact format and nested the lines inside its
+    sections gets them flattened back into one top-level list (matched by "i",
+    else by position).
+    """
+    raw_lines = parsed.get('lines')
+    if isinstance(raw_lines, list) and raw_lines:
+        return
+    sections = parsed.get('sections') if isinstance(parsed.get('sections'), list) else []
+    parsed['lines'] = [
+        line
+        for section in sections if isinstance(section, dict)
+        for line in (section.get('lines') if isinstance(section.get('lines'), list) else [])
+        if isinstance(line, dict)
+    ]
+
+
+def count_missing_lines(parsed: dict, plan: LyricPlan) -> int:
+    """How many of the song's distinct lines the model's reply has no entry for."""
+    normalize_lines(parsed)
+    returned = set(_line_entries(parsed))
+    return sum(1 for line_id in range(1, plan.unique_count + 1) if line_id not in returned)
+
+
 def _line_entries(parsed: dict) -> dict:
     """Maps line ID -> the model's entry for it (first occurrence wins)."""
     by_id = {}
@@ -348,17 +373,8 @@ def rehydrate(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
     match the word count. romanizer(text, tokens), if given, supplies the
     romanization locally instead of the model.
     """
-    raw_lines = parsed.get('lines')
+    normalize_lines(parsed)
     model_sections = parsed.get('sections') if isinstance(parsed.get('sections'), list) else []
-
-    # A model that ignored the compact format and returned full nested sections
-    # is passed through untouched.
-    if not isinstance(raw_lines, list):
-        if any(isinstance(s, dict) and isinstance(s.get('lines'), list) and s['lines']
-               and isinstance(s['lines'][0], dict) for s in model_sections):
-            parsed['_missingLines'] = 0
-            return parsed
-        raw_lines = []
 
     by_id = _line_entries(parsed)
 

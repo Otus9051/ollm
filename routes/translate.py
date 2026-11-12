@@ -13,7 +13,7 @@ from services.morphology import enrich_with_local_morphology, enrich_line, get_a
 from services.linguistics import get_profile, tokenize_line, romanize_line
 from services.lyrics import (
     prepare_lyrics, format_lyrics_for_prompt, rehydrate, build_line, build_skeleton,
-    find_gloss_mismatches, apply_gloss_repair, LineStreamParser
+    find_gloss_mismatches, apply_gloss_repair, count_missing_lines, LineStreamParser
 )
 from services.prompts import build_lean_prompt, build_repair_prompt, build_response_schema, PROMPT_VERSION
 from services.cache import make_cache_key, cache_get, cache_put
@@ -81,6 +81,8 @@ def translate_stream():
     use_wiki = bool(req_data.get('useWikipedia', True))
     use_ddg = bool(req_data.get('useDdg', True))
     force_refresh = bool(req_data.get('forceRefresh', False))
+    # Benchmarks need the answer from the requested model or an error, never a stand-in.
+    allow_fallback = not bool(req_data.get('disableFallback', False))
 
     custom_endpoint = req_data.get('customEndpoint', '').strip()
     custom_api_key = req_data.get('customApiKey', '').strip()
@@ -176,7 +178,7 @@ def translate_stream():
                 return stream_nvidia(model, NVBUILD_API_KEY, prompt_text), None
             if is_groq_model(model) and GROQ_API_KEY:
                 return stream_groq(model, GROQ_API_KEY, prompt_text), None
-            return stream_gemini(model, GEMINI_API_KEY, prompt_text, response_schema=schema), None
+            return stream_gemini(model, GEMINI_API_KEY, prompt_text, response_schema=schema, allow_fallback=allow_fallback), None
 
         detect_language = language.lower() in ('other', '')
         generator, setup_error = open_stream(prompt, build_response_schema(detect_language=detect_language, **prompt_flags))
@@ -191,42 +193,71 @@ def translate_stream():
         line_parser = LineStreamParser()
         analyzer = get_analyzer(language)
 
-        full_text = ""
-        usage = None
-        for event in generator:
-            e_type = event.get('type')
-            if e_type == 'chunk':
-                yield _sse(event)
-                for entry in line_parser.feed(event.get('text', '')):
-                    try:
-                        line_id = int(str(entry.get('i')).strip())
-                    except (TypeError, ValueError):
-                        continue
-                    if line_id not in line_texts:
-                        continue
-                    line, _mismatched = build_line(entry, line_id, line_texts[line_id], plan, romanizer)
-                    yield _sse({'type': 'line', 'id': line_id, 'line': enrich_line(line, analyzer)})
-            elif e_type == 'reset':
+        # A reply missing most of the song (a stream that died early, or a model that
+        # stopped after a line or two) is asked for once more before it is shown.
+        parsed = None
+        parse_error = None
+        for attempt in (1, 2):
+            if attempt == 2:
+                generator, setup_error = open_stream(prompt, build_response_schema(detect_language=detect_language, **prompt_flags))
+                if setup_error:
+                    break
                 line_parser.reset()
-                yield _sse(event)
-            elif e_type == 'status':
-                yield _sse(event)
-            elif e_type == 'usage':
-                usage = {k: v for k, v in event.items() if k != 'type'}
-                yield _sse(event)
-            elif e_type == 'done':
-                full_text = event.get('full_text', '')
-            elif e_type == 'error':
-                yield _sse(event)
+                yield _sse({'type': 'reset'})
+            full_text = ""
+            usage = None
+            for event in generator:
+                e_type = event.get('type')
+                if e_type == 'chunk':
+                    yield _sse(event)
+                    for entry in line_parser.feed(event.get('text', '')):
+                        try:
+                            line_id = int(str(entry.get('i')).strip())
+                        except (TypeError, ValueError):
+                            continue
+                        if line_id not in line_texts:
+                            continue
+                        line, _mismatched = build_line(entry, line_id, line_texts[line_id], plan, romanizer)
+                        yield _sse({'type': 'line', 'id': line_id, 'line': enrich_line(line, analyzer)})
+                elif e_type == 'reset':
+                    line_parser.reset()
+                    yield _sse(event)
+                elif e_type == 'status':
+                    yield _sse(event)
+                elif e_type == 'usage':
+                    usage = {k: v for k, v in event.items() if k != 'type'}
+                    yield _sse(event)
+                elif e_type == 'done':
+                    full_text = event.get('full_text', '')
+                elif e_type == 'error':
+                    yield _sse(event)
+                    return
+
+            if not full_text:
+                if usage and usage.get('thinkingTokens') and usage['thinkingTokens'] >= 0.9 * (usage.get('completionTokens') or 0):
+                    message = (f"The model spent its entire reply ({usage['thinkingTokens']} tokens) on hidden reasoning and "
+                               "returned no answer. Pick a non-reasoning model or one whose reasoning can be turned down.")
+                else:
+                    message = 'The model returned an empty response. Please verify API keys or select another model.'
+                yield _sse({'type': 'error', 'message': message})
                 return
 
-        if not full_text:
-            yield _sse({'type': 'error', 'message': 'Failed to stream response from model. Please verify API keys or select another model.'})
+            try:
+                parsed = repair_and_parse_json(full_text)
+                parse_error = None
+            except Exception as e:
+                parsed, parse_error = None, e
+            missing_now = count_missing_lines(parsed, plan) if parsed else plan.unique_count
+            if attempt == 1 and missing_now > plan.unique_count / 2:
+                yield _sse({'type': 'status', 'message': f'The reply covered only {plan.unique_count - missing_now} of {plan.unique_count} lines, asking again...'})
+                continue
+            break
+
+        if parsed is None:
+            yield _sse({'type': 'error', 'message': f'JSON parsing error: {parse_error}', 'raw': full_text[:400]})
             return
 
         try:
-            parsed = repair_and_parse_json(full_text)
-
             # Lines whose gloss count does not match the word count get one small
             # follow-up request instead of being shown without glosses.
             bad_ids = find_gloss_mismatches(parsed, plan)

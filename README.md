@@ -133,7 +133,8 @@ gunicorn -w 4 --threads 4 -b 127.0.0.1:5000 app:app
 #### Tests and Benchmark
 ```bash
 pip install pytest && python3 -m pytest tests
-python3 benchmark_models.py --out results.json    # runs sample songs through the real pipeline for each configured provider
+python3 benchmark_models.py --out results.json    # speed, format reliability, and interpretation accuracy per model
+python3 benchmark_models.py --rescore results.json --misses   # re-apply the answer key to a saved run, listing failed checks
 ```
 
 #### View All CLI Options
