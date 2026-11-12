@@ -23,7 +23,7 @@ cd ollm
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
-Several dependencies are optional and the app falls back gracefully without them: `SudachiPy` / `pykakasi` (Japanese), `pypinyin` (Chinese), `wordfreq` (vocabulary ranking), and `genanki` (Anki decks with audio).
+Several dependencies are optional and the app falls back gracefully without them: `SudachiPy` / `pykakasi` (Japanese), `pypinyin` (Chinese), `wordfreq` (vocabulary ranking), `ytmusicapi` (finding songs typed in romanized spelling), and `genanki` (Anki decks with audio).
 
 ### 3. Configure API Keys
 Create a `.env` file in the root directory:
@@ -94,7 +94,7 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 - **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key), falling back to Better Lyrics (cached songs only unless `BETTERLYRICS_API_KEY` is set).
 - **Live rendering**: The lyrics are drawn as soon as the request starts and each line fills in as the model finishes it.
 - **Song overview**: A short summary of what the song is about and a row of theme tags sit above the lyrics.
-- **Latin-keyboard search**: A Russian or Ukrainian title typed in Latin letters (`Krutitsya Zemlya`) is looked up under its Cyrillic spelling.
+- **Search in any spelling**: A title typed in Latin letters (`Krutitsya Zemlya`, `Tada kimi ni hare`) is resolved to its native title and artist through YouTube Music's search (`ytmusicapi`), then looked up; without that package, Russian and Ukrainian titles fall back to a Latin-to-Cyrillic conversion.
 - **Saved translations**: Finished translations are kept in the browser and can be reopened or deleted from the History panel.
 - **Auto-detect**: With *Other / Auto-detect* selected, the model reports the language and the voice and dictionary follow it.
 - **Rarer words first**: Key vocabulary is ranked by real word frequency (`wordfreq`), rarest first.

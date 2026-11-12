@@ -30,7 +30,7 @@ def get_locale_section_examples(language: str) -> str:
 
 
 # Bump when the prompt, output format, or local enrichment changes so cached results are invalidated.
-PROMPT_VERSION = 6
+PROMPT_VERSION = 7
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '
@@ -98,14 +98,19 @@ def build_lean_prompt(
     schema_lines += [
         f'  "songTitle": {{{title_fields}}},',
         f'  "artist": {{{artist_fields}}},',
-        '  "summary": "string",',
-        '  "themes": ["string"],',
         '  "sections": [{"label": "string", "type": "verse|chorus|prechorus|bridge|intro|outro"}],',
         f'  "lines": [{{"i": 1, {rom_field}{words_field}, "tr": "string", "note": "string"}}]',
     ]
-    rules = [
-        '"summary": 2 to 3 plain sentences on what this song is about: who is speaking, what happens or is felt, and its central image or mood. Describe the song itself, not the artist or their career.',
-        '"themes": 3 to 6 short lowercase theme tags of 1 to 3 words each (e.g. "longing", "winter", "leaving home").',
+    rules = []
+    if enable_cultural_context:
+        # Asked for before the lines so the overview can be shown while the lines stream in.
+        schema_lines.insert(-2, '  "summary": "string",')
+        schema_lines.insert(-2, '  "themes": ["string"],')
+        rules += [
+            '"summary": 2 to 3 plain sentences on what this song is about: who is speaking, what happens or is felt, and its central image or mood. Describe the song itself, not the artist or their career.',
+            '"themes": 3 to 6 short lowercase theme tags of 1 to 3 words each (e.g. "longing", "winter", "leaving home").',
+        ]
+    rules += [
         '"lines": exactly one entry per line ID, in ascending ID order. Never repeat an ID, and do not add a field holding the full original line.',
     ]
     if rom_from_model:
@@ -217,8 +222,6 @@ def build_response_schema(
     properties = {
         "songTitle": {"type": "OBJECT", "properties": {"orig": string, "en": string, "rom": string}, "required": ["en", "rom"]},
         "artist": {"type": "OBJECT", "properties": {"orig": string, "en": string}, "required": ["en"]},
-        "summary": string,
-        "themes": string_list,
         "sections": {
             "type": "ARRAY",
             "items": {
@@ -233,7 +236,11 @@ def build_response_schema(
         },
         "lines": {"type": "ARRAY", "items": line_schema}
     }
-    ordering = ["songTitle", "artist", "summary", "themes", "sections", "lines"]
+    ordering = ["songTitle", "artist", "sections", "lines"]
+    if enable_cultural_context:
+        properties["summary"] = string
+        properties["themes"] = string_list
+        ordering[2:2] = ["summary", "themes"]
     if detect_language:
         properties["language"] = string
         ordering.insert(0, "language")

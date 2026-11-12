@@ -10,6 +10,7 @@ edge-tts>=6.1.19
 gTTS>=2.5.0
 json-repair>=0.63.0
 ddgs>=9.15.0
+ytmusicapi>=1.8.0          # Resolves romanized / misspelled song queries to native titles (optional)
 genanki>=0.13.1            # Anki .apkg export with audio (optional: falls back to TSV)
 waitress>=3.0.0
 gunicorn>=22.0.0; platform_system != "Windows"

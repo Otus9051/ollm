@@ -2,6 +2,12 @@
 Lyrics lookup.
 
 LRCLIB (https://lrclib.net), a free, keyless lyrics database, is asked first.
+If it has nothing under the title as typed, YouTube Music's search is used to
+resolve the query to the song's native title and artist: it matches across
+scripts and spellings ("Rushana Krutitsya Zemlya" -> "Крутится земля" by
+"Рушана"), which a lyrics database's exact-word search cannot. Without the
+optional ytmusicapi package, Russian / Ukrainian titles typed in Latin letters
+are converted to likely Cyrillic spellings instead.
 Better Lyrics (the YouTube Music extension's service) is the fallback: it
 answers with Apple-style TTML, which is flattened to plain lines here. Without
 an API key Better Lyrics only serves songs it already has cached.
@@ -15,6 +21,14 @@ import urllib.error
 import urllib.parse
 from config import BETTERLYRICS_API_KEY
 from services.translit import cyrillic_candidates, similar
+
+try:
+    from ytmusicapi import YTMusic
+    has_ytmusic = True
+except Exception:
+    has_ytmusic = False
+
+_ytmusic_client = None
 
 LRCLIB_BASE = 'https://lrclib.net/api'
 BETTER_LYRICS_URL = 'https://lyrics-api.boidu.dev/getLyrics'
@@ -109,6 +123,78 @@ def _find_on_better_lyrics(artist: str, title: str):
     return {'title': title, 'artist': artist, 'album': '', 'lyrics': lyrics, 'source': 'Better Lyrics'}
 
 
+def _title_variants(title: str) -> list:
+    """A catalog title, then the same without bracketed extras, then the bracketed part on its own."""
+    variants = [title.strip()]
+    stripped = re.sub(r'\s*[\(\[][^\)\]]*[\)\]]', '', title).strip()
+    if stripped:
+        variants.append(stripped)
+    variants += [inner.strip() for inner in re.findall(r'[\(\[]([^\)\]]+)[\)\]]', title)]
+    unique = []
+    for v in variants:
+        if v and v not in unique:
+            unique.append(v)
+    return unique
+
+
+def _same_script(a: str, b: str) -> bool:
+    """Whether two names can be compared letter by letter (after romanizing Cyrillic)."""
+    ascii_like = lambda s: all(ch.isascii() or 'Ѐ' <= ch <= 'ӿ' for ch in s if ch.isalpha())
+    return ascii_like(a) and ascii_like(b)
+
+
+def resolve_song(artist: str, title: str) -> list:
+    """
+    Asks YouTube Music's search what song the typed title / artist refers to.
+    Returns up to three {"title", "artist", "duration"} candidates in native
+    spelling, best first, or [] when the resolver is unavailable.
+    """
+    global _ytmusic_client
+    if not has_ytmusic:
+        return []
+    try:
+        if _ytmusic_client is None:
+            _ytmusic_client = YTMusic()
+        hits = _ytmusic_client.search(f'{artist} {title}'.strip(), filter='songs', limit=5)
+    except Exception as e:
+        print(f"! YouTube Music search error: {e}")
+        return []
+
+    candidates = []
+    for hit in hits[:5]:
+        hit_title = (hit.get('title') or '').strip()
+        hit_artist = ', '.join(a.get('name', '') for a in hit.get('artists') or []).strip()
+        if not hit_title:
+            continue
+        # Where the names share an alphabet they can be checked; a clear mismatch is
+        # another artist's song. Across scripts (Yorushika / ヨルシカ) the search's own ranking is trusted.
+        if artist and hit_artist and _same_script(artist, hit_artist):
+            if max(similar(artist, part) for part in hit_artist.split(', ')) < 0.6:
+                continue
+        candidates.append({'title': hit_title, 'artist': hit_artist, 'duration': hit.get('duration_seconds') or 0})
+    return candidates[:3]
+
+
+def _find_resolved(artist: str, title: str):
+    """Resolves the query to native names, then looks those up on LRCLIB."""
+    for song in resolve_song(artist, title):
+        primary_artist = song['artist'].split(', ')[0]
+        for variant in _title_variants(song['title']):
+            params = {'track_name': variant}
+            if primary_artist:
+                params['artist_name'] = primary_artist
+            records = _get_json(f'{LRCLIB_BASE}/search?{urllib.parse.urlencode(params)}')
+            usable = [r for r in (records if isinstance(records, list) else [])
+                      if not r.get('instrumental') and (r.get('plainLyrics') or '').strip()]
+            if not usable:
+                continue
+            # Several releases share a title; the one closest in length is the same recording.
+            if song['duration']:
+                usable.sort(key=lambda r: abs((r.get('duration') or 0) - song['duration']))
+            return dict(_as_result(usable[0]), title=variant, artist=song['artist'], transliterated=True)
+    return None
+
+
 def _find_by_cyrillic_spelling(artist: str, title: str, language: str):
     """
     For a title typed in Latin letters, searches LRCLIB under its likely Cyrillic
@@ -170,7 +256,7 @@ def find_lyrics(artist: str, title: str, language: str = '') -> dict:
             if result:
                 return dict(result, found=True)
 
-        result = _find_by_cyrillic_spelling(artist, title, language)
+        result = _find_resolved(artist, title) or _find_by_cyrillic_spelling(artist, title, language)
         if result:
             return dict(result, found=True)
     except Exception as e:
