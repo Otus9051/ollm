@@ -414,6 +414,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  const btnFindLyrics = document.getElementById('btnFindLyrics');
+  if (btnFindLyrics) {
+    btnFindLyrics.addEventListener('click', async () => {
+      const title = songTitleInput.value.trim();
+      const artist = artistInput.value.trim();
+      if (!title) {
+        showToast('Enter the song title (and ideally the artist) first.');
+        songTitleInput.focus();
+        return;
+      }
+      if (lyricsInput.value.trim() && !confirm('Replace the lyrics currently in the box?')) return;
+
+      btnFindLyrics.disabled = true;
+      try {
+        const res = await fetch(`/api/find-lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`);
+        const data = await res.json();
+        if (data.found) {
+          lyricsInput.value = data.lyrics;
+          if (!artist && data.artist) artistInput.value = data.artist;
+          updateCompressionStats();
+          updateLiveTokenCount();
+          showToast(`Found "${data.title}" by ${data.artist || 'unknown artist'} — check it is the right song.`);
+        } else {
+          showToast(data.message || 'No lyrics found.');
+        }
+      } catch (e) {
+        showToast(`Lyrics lookup failed: ${e.message}`);
+      } finally {
+        btnFindLyrics.disabled = false;
+      }
+    });
+  }
+
   function updateCompressionStats() {
     const isEnabled = !chkRepeatCompression || chkRepeatCompression.checked;
     const text = lyricsInput.value;
@@ -1162,14 +1195,29 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // 7. NEURAL TTS AUDIO PLAYBACK (edge-tts)
   // =========================================================================
+  // With "Other" selected, the language the model detected drives the voice and dictionary.
+  function resolveLanguage() {
+    const selected = languageSelect ? languageSelect.value : 'Russian';
+    if (selected === 'Other' && currentBreakdownData?.language && currentBreakdownData.language !== 'Other') {
+      return currentBreakdownData.language;
+    }
+    return selected;
+  }
+
+  function resolveVoice() {
+    // The voice list belongs to the selected language; for a detected language let the server pick its default.
+    if (languageSelect && languageSelect.value === 'Other') return '';
+    return voiceSelect ? voiceSelect.value : '';
+  }
+
   function playNeuralAudio(text, buttonEl = null) {
     if (currentAudio) {
       currentAudio.pause();
       currentAudio = null;
     }
 
-    const lang = languageSelect ? languageSelect.value : 'Russian';
-    const voice = voiceSelect ? voiceSelect.value : 'ru-RU-SvetlanaNeural';
+    const lang = resolveLanguage();
+    const voice = resolveVoice();
     const audioUrl = `/api/tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(lang)}`;
     
     const audio = new Audio(audioUrl);
@@ -1265,26 +1313,47 @@ document.addEventListener('DOMContentLoaded', () => {
     return md;
   }
 
-  btnExportAnki.addEventListener('click', () => {
-    if (!currentBreakdownData || !currentBreakdownData.keyVocabulary) return;
-    
-    let csvContent = "Front\tBack\tTags\n";
-    currentBreakdownData.keyVocabulary.forEach(v => {
-      const front = `${v.word} [${v.lemma || ''}]`;
-      const back = `${v.trans} (${v.pos || ''})<br>${v.note || ''}`;
-      const tags = `${(currentBreakdownData.language || 'lyrics').toLowerCase()} ${currentBreakdownData.songTitle?.orig || 'song'}`;
-      csvContent += `"${front}"\t"${back}"\t"${tags}"\n`;
-    });
-
-    const blob = new Blob([csvContent], { type: 'text/tab-separated-values;charset=utf-8;' });
+  function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(currentBreakdownData.songTitle?.orig || 'song').replace(/\s+/g, '_')}_anki.tsv`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    showToast('Anki TSV flashcard deck exported!');
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // One card per key word, shown in its lyric line with the word blanked out.
+  // The server returns an .apkg deck with line audio, or a .tsv file if genanki is not installed.
+  btnExportAnki.addEventListener('click', async () => {
+    if (!currentBreakdownData || !(currentBreakdownData.keyVocabulary || []).length) {
+      showToast('No key vocabulary to export for this song.');
+      return;
+    }
+    btnExportAnki.disabled = true;
+    showToast('Building Anki deck with audio…');
+    try {
+      const res = await fetch('/api/export-anki', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...currentBreakdownData, voice: resolveVoice() })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const isDeck = !(res.headers.get('Content-Type') || '').includes('tab-separated');
+      const title = (currentBreakdownData.songTitle?.orig || 'song').replace(/\s+/g, '_');
+      downloadBlob(await res.blob(), `${title}_anki.${isDeck ? 'apkg' : 'tsv'}`);
+      showToast(isDeck
+        ? 'Anki deck downloaded — open the .apkg file to import it.'
+        : 'Anki TSV downloaded (install genanki on the server for a deck with audio).');
+    } catch (e) {
+      showToast(`Anki export failed: ${e.message}`);
+    } finally {
+      btnExportAnki.disabled = false;
+    }
   });
 
   // =========================================================================

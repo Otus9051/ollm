@@ -30,7 +30,7 @@ def get_locale_section_examples(language: str) -> str:
 
 
 # Bump when the prompt, output format, or local enrichment changes so cached results are invalidated.
-PROMPT_VERSION = 4
+PROMPT_VERSION = 5
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '
@@ -89,7 +89,13 @@ def build_lean_prompt(
 
     rom_field = '"rom": "string", ' if rom_from_model else ''
 
-    schema_lines = [
+    detect_language = language.strip().lower() in ('other', '')
+    language_name = 'the lyrics\' language' if detect_language else language
+
+    schema_lines = []
+    if detect_language:
+        schema_lines.append('  "language": "English name of the language the lyrics are written in",')
+    schema_lines += [
         f'  "songTitle": {{{title_fields}}},',
         f'  "artist": {{{artist_fields}}},',
         '  "sections": [{"label": "string", "type": "verse|chorus|prechorus|bridge|intro|outro"}],',
@@ -104,7 +110,7 @@ def build_lean_prompt(
         words_rule,
         '"tr": natural, fluent, poetic English translation of the line.',
         '"note": include ONLY for a real idiom, double meaning, or metaphor worth explaining; otherwise omit the key.',
-        f'"sections": exactly {stanza_count or "one"} entr{"y" if stanza_count == 1 else "ies"}, one per "## N" stanza in order, including stanzas that repeat earlier ones. Keep a given [label] verbatim; for a stanza without one, infer a label in {language}, in square brackets (e.g. {section_examples}).',
+        f'"sections": exactly {stanza_count or "one"} entr{"y" if stanza_count == 1 else "ies"}, one per "## N" stanza in order, including stanzas that repeat earlier ones. Keep a given [label] verbatim; for a stanza without one, infer a label in {language_name}, in square brackets (e.g. {section_examples}).',
     ]
 
     if grammar_notes:
@@ -126,13 +132,13 @@ def build_lean_prompt(
     rules_block = '\n'.join(f'{n}. {rule}' for n, rule in enumerate(rules, 1))
     dossier_block = f"\n{research_dossier}\n" if research_dossier else ""
 
-    return f"""You are an expert literary translator and linguist specializing in {language} song lyrics and their cultural history.
+    return f"""You are an expert literary translator and linguist specializing in {'world' if detect_language else language} song lyrics and their cultural history.
 Translate and analyze the lyrics below. Output a single minified JSON object: no markdown, no commentary, no extra whitespace.
 
 METADATA
 - Song Title: {song_title if song_title else '(Infer from lyrics)'}
 - Artist / Band: {artist if artist else '(Infer from lyrics)'}
-- Language: {language}
+- Language: {'(Detect from the lyrics)' if detect_language else language}
 
 LYRICS
 "## N" opens stanza N, followed by its [label] if one was given. Every line is prefixed "ID|". A bare "ID|" repeats the line already shown under that ID.{words_hint}
@@ -177,7 +183,8 @@ def build_response_schema(
     tokens_local: bool = False,
     morph_local: bool = False,
     rom_from_model: bool = True,
-    grammar_notes: bool = True
+    grammar_notes: bool = True,
+    detect_language: bool = False
 ) -> dict:
     """Gemini responseSchema matching build_lean_prompt's output format."""
     string = {"type": "STRING"}
@@ -221,6 +228,9 @@ def build_response_schema(
         "lines": {"type": "ARRAY", "items": line_schema}
     }
     ordering = ["songTitle", "artist", "sections", "lines"]
+    if detect_language:
+        properties["language"] = string
+        ordering.insert(0, "language")
 
     if grammar_notes:
         properties["grammarNotes"] = {

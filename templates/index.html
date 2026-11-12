@@ -80,7 +80,7 @@
           <option value="Portuguese">Portuguese (Português)</option>
           <option value="Swedish">Swedish (Svenska)</option>
           <option value="Arabic">Arabic (العربية)</option>
-          <option value="Other">Other / Any Language</option>
+          <option value="Other">Other / Auto-detect</option>
         </select>
       </div>
     </div>
@@ -89,8 +89,12 @@
     <div class="field-group">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
         <label for="lyricsInput">Lyrics (with section headers e.g. [Verse 1], [Chorus])</label>
-        <div style="display:flex; align-items:center; gap:0.6rem;">
-          <label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; color:var(--muted);" title="Toggle collapsing consecutive identical lines into (xN)">
+        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+          <button type="button" class="btn-icon" id="btnFindLyrics" title="Look up the lyrics for this title and artist on LRCLIB">
+            <span>🔎</span>
+            <span>Find lyrics</span>
+          </button>
+          <label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; color:var(--muted);" title="Translate each distinct line once and collapse repeats into (xN)">
             <input type="checkbox" id="chkRepeatCompression" checked style="cursor:pointer; accent-color: var(--accent-gold);">
             <span>Collapse Repeats (xN)</span>
           </label>
@@ -277,9 +281,9 @@
           <span>📋</span>
           <span>Copy Markdown</span>
         </button>
-        <button class="btn-icon" id="btnExportAnki" title="Export key words as Anki CSV">
+        <button class="btn-icon" id="btnExportAnki" title="Export key words as an Anki deck: each word blanked out in its lyric line, with audio">
           <span>🃏</span>
-          <span>Export Anki CSV</span>
+          <span>Export Anki Deck</span>
         </button>
       </div>
     </div>

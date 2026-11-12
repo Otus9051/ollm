@@ -175,7 +175,8 @@ def translate_stream():
                 return stream_groq(model, GROQ_API_KEY, prompt_text), None
             return stream_gemini(model, GEMINI_API_KEY, prompt_text, response_schema=schema), None
 
-        generator, setup_error = open_stream(prompt, build_response_schema(**prompt_flags))
+        detect_language = language.lower() in ('other', '')
+        generator, setup_error = open_stream(prompt, build_response_schema(detect_language=detect_language, **prompt_flags))
         if setup_error:
             yield _sse({'type': 'error', 'message': setup_error})
             return
@@ -252,7 +253,9 @@ def translate_stream():
 
             parsed = rehydrate(parsed, plan, romanizer=romanizer)
             parsed['_linesSaved'] = lines_saved
-            parsed['language'] = language
+            # For "Other", keep the language the model detected so voices and the dictionary can use it.
+            detected = str(parsed.get('language') or '').strip()
+            parsed['language'] = detected if (detect_language and detected) else language
             if usage:
                 parsed['_usage'] = usage
             if not isinstance(parsed.get('songTitle'), dict):

@@ -19,9 +19,11 @@ Poems from different languages also work great.
 ### 2. Installation
 ```bash
 git clone <repo-url>
-cd translate
+cd ollm
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
+Several dependencies are optional and the app falls back gracefully without them: `SudachiPy` / `pykakasi` (Japanese), `pypinyin` (Chinese), `wordfreq` (vocabulary ranking), and `genanki` (Anki decks with audio).
 
 ### 3. Configure API Keys
 Create a `.env` file in the root directory:
@@ -86,7 +88,14 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 ### 5. 💾 Easy Exports
 - **Standalone Interactive HTML**: Export self-contained, publication-ready HTML files styled after scholarly lyric editions.
 - **Copy Markdown**: One-click copy formatted Markdown with complete tables, lemmas, and cultural notes.
-- **Anki CSV Export**: Export vocabulary and key terms directly into flashcard decks with lemmas, definitions, and POS tags.
+- **Anki Deck Export**: One card per key word, shown in its lyric line with the word blanked out and neural audio of the line on the answer side (`.apkg`; falls back to a tab-separated file without `genanki`).
+
+### 6. 🧭 Workflow Helpers
+- **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key).
+- **Live rendering**: The song appears immediately and each line fills in as the model finishes it.
+- **Saved translations**: Finished translations are kept in the browser and can be reopened or deleted from the History panel.
+- **Auto-detect**: With *Other / Auto-detect* selected, the model reports the language and the voice and dictionary follow it.
+- **Rarer words first**: Key vocabulary is ranked by real word frequency (`wordfreq`), rarest first.
 
 ---
 
@@ -119,6 +128,12 @@ python3 app.py --server gunicorn --port 5000 --workers 4 --threads 4
 
 # Or run directly with gunicorn command
 gunicorn -w 4 --threads 4 -b 127.0.0.1:5000 app:app
+```
+
+#### Tests and Benchmark
+```bash
+pip install pytest && python3 -m pytest tests
+python3 benchmark_models.py --out results.json    # runs sample songs through the real pipeline for each configured provider
 ```
 
 #### View All CLI Options
@@ -161,7 +176,7 @@ The local tools are optional: if `SudachiPy`, `pykakasi`, or `pypinyin` is not i
 ## 🏗️ Architecture & Project Structure
 
 ```
-translate/
+ollm/
 ├── app.py                  # Lightweight application factory & entrypoint
 ├── config.py               # Centralized configuration, environment variables, & constants
 ├── server.py               # Production WSGI runners (Waitress & Gunicorn) & CLI argument dispatcher
@@ -174,14 +189,18 @@ translate/
 │   ├── providers.py        # LLM streaming clients (Gemini, Groq, OpenRouter, Custom/Ollama)
 │   ├── tts.py              # Neural audio studio (Edge TTS & gTTS) with caching
 │   ├── dictionary.py       # Wiktionary academic word inspector service
-│   └── exporter.py         # Standalone publication-ready HTML export generator
+│   ├── exporter.py         # Standalone publication-ready HTML export generator
+│   ├── linguistics.py      # Per-language split of work between local tools and the model
+│   ├── lyrics_lookup.py    # LRCLIB lyrics lookup
+│   └── anki.py             # Anki deck (.apkg / TSV) export
 ├── routes/
 │   ├── main.py             # Index and health check endpoints
 │   ├── models.py           # Dynamic model catalog endpoint
 │   ├── translate.py        # SSE streaming translation & provider testing endpoints
 │   ├── tts.py              # Neural audio streaming endpoint
 │   ├── dictionary.py       # Word inspector dictionary endpoint
-│   └── export.py           # HTML export endpoint
+│   ├── lyrics.py           # Lyrics lookup endpoint
+│   └── export.py           # HTML and Anki export endpoints
 ├── templates/
 │   └── index.html          # Web interface, workbench, tabs, and modals
 ├── static/
@@ -189,6 +208,8 @@ translate/
 │   │   └── style.css       # Academic typography, theme variables, and responsive layout
 │   └── js/
 │       └── app.js          # SSE client, Word Inspector, audio player, and state management
+├── tests/                  # pytest suite
+├── benchmark_models.py     # Cross-provider benchmark on the real pipeline
 ├── requirements.txt        # Python dependencies
-└── .env                    # API keys configuration (GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY)
+└── .env                    # API keys configuration (GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY)
 ```

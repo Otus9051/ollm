@@ -12,7 +12,8 @@ from routes import (
     translate_bp,
     tts_bp,
     dictionary_bp,
-    export_bp
+    export_bp,
+    lyrics_bp
 )
 
 
@@ -27,6 +28,7 @@ def create_app() -> Flask:
     app.register_blueprint(tts_bp)
     app.register_blueprint(dictionary_bp)
     app.register_blueprint(export_bp)
+    app.register_blueprint(lyrics_bp)
 
     return app
 
