@@ -24,7 +24,8 @@ from services.providers import (
     stream_nvidia,
     stream_gemini,
     test_custom_provider,
-    repair_and_parse_json
+    repair_and_parse_json,
+    load_groq_model_ids
 )
 
 translate_bp = Blueprint('translate', __name__)
@@ -165,6 +166,8 @@ def translate_stream():
                 if not endpoint:
                     return None, 'No custom endpoint configured. Open the Custom Provider settings and set a Base URL.'
                 return stream_custom_provider(endpoint, c_model, custom_api_key, prompt_text), None
+            if '/' in model and not is_nvbuild_model(model) and not is_groq_model(model):
+                load_groq_model_ids()   # make sure Groq's catalog is known before "vendor/model" falls through to OpenRouter
             if (is_openrouter_model(model) or (not GEMINI_API_KEY and not GROQ_API_KEY and OPENROUTER_API_KEY)) and OPENROUTER_API_KEY:
                 return stream_openrouter(model, OPENROUTER_API_KEY, prompt_text), None
             if is_nvbuild_model(model):

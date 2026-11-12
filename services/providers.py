@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 from config import (
     GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, NVBUILD_API_KEY, NVBUILD_PREFIX,
-    GEMINI_THINKING_LEVEL, is_groq_model, is_openrouter_model
+    GEMINI_THINKING_LEVEL, GROQ_KNOWN_MODELS, is_groq_model, is_openrouter_model
 )
 from services.prompts import SYSTEM_PROMPT
 
@@ -30,6 +30,10 @@ NVBUILD_EXCLUDED_FRAGMENTS = (
     'vila', 'neva', 'fuyu', 'cosmos', 'calibration', 'topic-control', 'code', 'coder',
     'vision', '-vl', 'riva', 'chatqa', 'retriever', 'ising'
 )
+
+
+# Speech, transcription, and moderation models in Groq's catalog
+GROQ_EXCLUDED_FRAGMENTS = ('whisper', 'guard', 'orpheus', 'tts', 'safeguard')
 
 
 def has_json_repair_available() -> bool:
@@ -383,6 +387,41 @@ def test_custom_provider(endpoint: str, api_key: str, model_name: str) -> dict:
         return {"success": False, "message": f"Connection failed: {str(e)}", "status_code": 500}
 
 
+_groq_ids_cache = None
+
+
+def load_groq_model_ids(force: bool = False) -> list:
+    """
+    Chat models Groq lists for the configured key, also registered in
+    GROQ_KNOWN_MODELS so requests for them are routed to Groq. Cached per
+    process; the translate route calls this so routing works even in a worker
+    that never served the model catalog.
+    """
+    global _groq_ids_cache
+    if not GROQ_API_KEY:
+        return []
+    if _groq_ids_cache is not None and not force:
+        return _groq_ids_cache
+    try:
+        req = urllib.request.Request(
+            'https://api.groq.com/openai/v1/models',
+            headers={'Authorization': f'Bearer {GROQ_API_KEY}', 'User-Agent': 'Mozilla/5.0'}
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+        groq_ids = sorted(
+            m.get('id', '') for m in data.get('data', [])
+            if m.get('id') and m.get('active', True)
+            and not any(frag in m['id'].lower() for frag in GROQ_EXCLUDED_FRAGMENTS)
+        )
+    except Exception as e:
+        print(f"! Groq models error: {e}")
+        groq_ids = _groq_ids_cache or ['openai/gpt-oss-120b', 'openai/gpt-oss-20b']
+    GROQ_KNOWN_MODELS.update(groq_ids)
+    _groq_ids_cache = groq_ids
+    return groq_ids
+
+
 def fetch_dynamic_models() -> list:
     """Dynamically queries active models from OpenRouter (Free), Groq, and Gemini."""
     models_list = []
@@ -441,14 +480,9 @@ def fetch_dynamic_models() -> list:
         except Exception as e:
             print(f"! NVIDIA Build models error: {e}")
 
-    # 3. Groq Models
-    if GROQ_API_KEY:
-        models_list.extend([
-            {"id": "qwen/qwen3.6-27b", "name": "Groq: Qwen 3.6 27B", "provider": "Groq", "desc": "Fast Multilingual Inference"},
-            {"id": "openai/gpt-oss-120b", "name": "Groq: GPT-OSS 120B", "provider": "Groq", "desc": "Deep Reasoning (Watch TPM)"},
-            {"id": "openai/gpt-oss-20b", "name": "Groq: GPT-OSS 20B", "provider": "Groq", "desc": "Fast & Lightweight"},
-            {"id": "groq/compound", "name": "Groq: Compound", "provider": "Groq", "desc": "Groq Router Model"}
-        ])
+    # 3. Groq Models (live catalog, so retired models never linger in the dropdown)
+    for m_id in load_groq_model_ids(force=True):
+        models_list.append({"id": m_id, "name": f"Groq: {m_id}", "provider": "Groq", "desc": "Fast inference"})
 
     # 4. Gemini Models
     if GEMINI_API_KEY:

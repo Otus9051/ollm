@@ -152,10 +152,11 @@ VALID_VOICES = {
     'en-US-GuyNeural': 'en-US-GuyNeural'
 }
 
-GROQ_KNOWN_MODELS = [
-    'qwen/qwen3.6-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b',
+# Seed list; fetch_dynamic_models() adds whatever Groq actually lists for the configured key.
+GROQ_KNOWN_MODELS = {
+    'openai/gpt-oss-120b', 'openai/gpt-oss-20b',
     'groq/compound', 'groq/compound-mini', 'allam-2-7b'
-]
+}
 
 
 def is_groq_model(model_id: str) -> bool:

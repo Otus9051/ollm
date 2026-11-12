@@ -69,7 +69,7 @@ DEFAULT_MODELS = [
     ('gemini-3.7-flash', GEMINI_API_KEY),
     ('openai/gpt-oss-120b', GROQ_API_KEY),
     ('openai/gpt-oss-20b', GROQ_API_KEY),
-    ('qwen/qwen3.6-27b', GROQ_API_KEY),
+    ('qwen/qwen3.8-27b', GROQ_API_KEY),
     ('google/gemma-4-31b-it:free', OPENROUTER_API_KEY),
     ('nvidia/nemotron-3-ultra-550b-a55b:free', OPENROUTER_API_KEY),
     ('nvbuild:mistralai/mistral-large-4-1t-a52b', NVBUILD_API_KEY),
