@@ -112,7 +112,7 @@ def test_latin_typed_russian_titles_get_cyrillic_spellings():
 
 
 def test_lastfm_recent_track_is_parsed():
-    from services.lastfm import parse_recent_track
+    from services.nowplaying import parse_recent_track
     playing = {'recenttracks': {'track': [
         {'name': 'Крутится земля', 'artist': {'#text': 'Рушана'}, 'album': {'#text': 'Альбом'}, '@attr': {'nowplaying': 'true'}},
         {'name': 'Older', 'artist': {'#text': 'Someone'}, 'date': {'uts': '1700000000'}},
@@ -162,3 +162,44 @@ def test_resolver_rejects_the_artists_other_songs(monkeypatch):
     monkeypatch.setattr(lyrics_lookup, '_ytmusic_client', FakeYTMusic())
     found = lyrics_lookup.resolve_song('Rushana', 'Krutitsya Zemlya')
     assert [(c['title'], c['artist']) for c in found] == [('Крутится земля', 'Рушана')]
+
+
+def test_listenbrainz_and_librefm_tracks_are_parsed():
+    from services.nowplaying import parse_listenbrainz, parse_recent_track
+    playing = {'payload': {'count': 1, 'playing_now': True, 'listens': [
+        {'track_metadata': {'track_name': 'Крутится земля', 'artist_name': 'Рушана', 'release_name': 'Альбом'}}]}}
+    assert parse_listenbrainz(playing, now_playing=True) == {
+        'title': 'Крутится земля', 'artist': 'Рушана', 'album': 'Альбом', 'nowPlaying': True, 'playedAt': None}
+    last = {'payload': {'listens': [{'listened_at': 1700000000, 'track_metadata': {'track_name': 'Old', 'artist_name': 'A'}}]}}
+    assert parse_listenbrainz(last, now_playing=False)['playedAt'] == 1700000000
+    assert parse_listenbrainz({'payload': {'listens': []}}, now_playing=True) is None
+    # Libre.fm answers in the Last.fm format, with a bare object for a single track
+    libre = {'recenttracks': {'track': {'name': 'Song', 'artist': {'#text': 'Band', 'mbid': ''},
+                                        'album': {'#text': 'LP'}, 'date': {'uts': '1700000500'}}}}
+    assert parse_recent_track(libre) == {'title': 'Song', 'artist': 'Band', 'album': 'LP', 'nowPlaying': False, 'playedAt': 1700000500}
+
+
+def test_now_playing_prefers_live_track_and_survives_a_failing_service(monkeypatch):
+    from services import nowplaying
+
+    def broken():
+        raise nowplaying.SourceError('HTTP 403: Pro Required')
+
+    older = {'title': 'Earlier', 'artist': 'A', 'album': '', 'nowPlaying': False, 'playedAt': 100}
+    newer = {'title': 'Later', 'artist': 'B', 'album': '', 'nowPlaying': False, 'playedAt': 200}
+    live = {'title': 'Live', 'artist': 'C', 'album': '', 'nowPlaying': True, 'playedAt': None}
+
+    monkeypatch.setattr(nowplaying, 'configured_sources', lambda: [('Last.fm', broken), ('ListenBrainz', lambda: older), ('Libre.fm', lambda: newer)])
+    result = nowplaying.get_recent_track()
+    assert result['found'] and result['title'] == 'Later' and result['source'] == 'Libre.fm'
+    assert result['warnings'] == ['Last.fm: HTTP 403: Pro Required']
+
+    monkeypatch.setattr(nowplaying, 'configured_sources', lambda: [('ListenBrainz', lambda: newer), ('Libre.fm', lambda: live)])
+    assert nowplaying.get_recent_track()['title'] == 'Live'
+
+    monkeypatch.setattr(nowplaying, 'configured_sources', lambda: [('Last.fm', broken)])
+    failed = nowplaying.get_recent_track()
+    assert not failed['found'] and 'Pro Required' in failed['message']
+
+    monkeypatch.setattr(nowplaying, 'configured_sources', lambda: [])
+    assert nowplaying.get_recent_track()['configured'] is False

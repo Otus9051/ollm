@@ -12,9 +12,13 @@ GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
 GROQ_API_KEY = os.getenv('GROQ_API_KEY')
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 NVBUILD_API_KEY = os.getenv('NVBUILD_API_KEY')
-# Optional Last.fm integration: fills in the track you are playing (public scrobble data only).
+# Optional scrobbler integration: fills in the track you are playing (public listening data only).
 LASTFM_API_KEY = os.getenv('LASTFM_API_KEY')
 LASTFM_USERNAME = os.getenv('LASTFM_USERNAME')
+# ListenBrainz and Libre.fm need only the username (the token is for private ListenBrainz profiles).
+LISTENBRAINZ_USERNAME = os.getenv('LISTENBRAINZ_USERNAME')
+LISTENBRAINZ_TOKEN = os.getenv('LISTENBRAINZ_TOKEN')
+LIBREFM_USERNAME = os.getenv('LIBREFM_USERNAME')
 # Optional: without it the Better Lyrics fallback only finds songs that service has cached.
 BETTERLYRICS_API_KEY = os.getenv('BETTERLYRICS_API_KEY')
 

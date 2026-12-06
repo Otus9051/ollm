@@ -466,7 +466,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnFindLyrics) btnFindLyrics.addEventListener('click', () => findLyrics());
 
-  // Last.fm: fill in the track being played (or played last) and fetch its lyrics.
+  // ListenBrainz / Libre.fm / Last.fm: fill in the track being played (or played last) and fetch its lyrics.
   // `automatic` is the page-load pull, which never overwrites anything already typed.
   async function pullNowPlaying({ automatic = false } = {}) {
     const formIsEmpty = !songTitleInput.value.trim() && !artistInput.value.trim() && !lyricsInput.value.trim();
@@ -476,7 +476,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await fetch('/api/now-playing');
       const track = await res.json();
       if (!track.found) {
-        if (!automatic) showToast(track.message || 'Nothing found on Last.fm.');
+        if (!automatic) showToast(track.message || 'No recent track found.');
         return;
       }
       const sameSong = songTitleInput.value.trim() === track.title && artistInput.value.trim() === track.artist;
@@ -490,10 +490,10 @@ document.addEventListener('DOMContentLoaded', () => {
       updateLiveTokenCount();
       const found = await findLyrics({ confirmReplace: false });
       if (!found) {
-        showToast(`${track.nowPlaying ? 'Now playing' : 'Last played'}: "${track.title}" by ${track.artist} — no lyrics found, paste them in.`);
+        showToast(`${track.nowPlaying ? 'Now playing' : 'Last played'} on ${track.source}: "${track.title}" by ${track.artist} — no lyrics found, paste them in.`);
       }
     } catch (e) {
-      if (!automatic) showToast(`Last.fm lookup failed: ${e.message}`);
+      if (!automatic) showToast(`Now-playing lookup failed: ${e.message}`);
     } finally {
       if (btnNowPlaying) btnNowPlaying.disabled = false;
     }
@@ -1865,8 +1865,10 @@ document.addEventListener('DOMContentLoaded', () => {
   fetch('/api/health')
     .then(res => res.json())
     .then(health => {
-      // Last.fm is optional: show its button and pull the current track only when it is configured.
-      if (health.hasLastfm && btnNowPlaying) {
+      // Scrobbler integration is optional: show its button and pull the current track only when one is configured.
+      const nowPlayingSources = health.nowPlayingSources || [];
+      if (nowPlayingSources.length > 0 && btnNowPlaying) {
+        btnNowPlaying.title = `Fill in the track you are playing on ${nowPlayingSources.join(' / ')} (or played last) and look up its lyrics`;
         btnNowPlaying.style.display = '';
         pullNowPlaying({ automatic: true });
       }

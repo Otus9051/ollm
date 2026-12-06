@@ -32,7 +32,9 @@ GEMINI_API_KEY=your_gemini_api_key_here
 GROQ_API_KEY=your_groq_api_key_here
 OPENROUTER_API_KEY=your_openrouter_api_key_here
 NVBUILD_API_KEY=your_nvidia_build_api_key_here
-# Optional
+# Optional: now-playing source (any one of these)
+LISTENBRAINZ_USERNAME=your_listenbrainz_username
+LIBREFM_USERNAME=your_librefm_username
 LASTFM_API_KEY=your_lastfm_api_key_here
 LASTFM_USERNAME=your_lastfm_username
 ```
@@ -94,7 +96,7 @@ Note: Gemini 3.5 Flash Lite seemed to be one of the only models that have worked
 - **Anki Deck Export**: One card per key word, shown in its lyric line with the word blanked out and neural audio of the line on the answer side (`.apkg`; falls back to a tab-separated file without `genanki`).
 
 ### 6. 🧭 Workflow Helpers
-- **Last.fm**: With `LASTFM_API_KEY` and `LASTFM_USERNAME` set, the track you are playing (or played last) is filled in on page load and its lyrics are looked up; a **Now playing** button refreshes it. Only public scrobble data is read.
+- **Now playing**: With a scrobbling service configured, the track you are playing (or played last) is filled in on page load and its lyrics are looked up; a **Now playing** button refreshes it. ListenBrainz (`LISTENBRAINZ_USERNAME`) and Libre.fm (`LIBREFM_USERNAME`) are free and need only a username; Last.fm (`LASTFM_API_KEY` + `LASTFM_USERNAME`) currently requires a Pro subscription for API access. Only public listening data is read.
 - **Find lyrics**: Looks up the lyrics for the entered title and artist on [LRCLIB](https://lrclib.net) (free, no key), falling back to Better Lyrics (cached songs only unless `BETTERLYRICS_API_KEY` is set).
 - **Live rendering**: The lyrics are drawn as soon as the request starts and each line fills in as the model finishes it.
 - **Stanza mode**: A toggle that translates each stanza as one passage and explains it (meaning, imagery, idioms, references, phrase notes) instead of glossing word by word. Repeated stanzas are translated once.
@@ -202,7 +204,7 @@ ollm/
 │   ├── linguistics.py      # Per-language split of work between local tools and the model
 │   ├── lyrics_lookup.py    # Lyrics lookup (LRCLIB, Better Lyrics) with YouTube Music title resolution
 │   ├── translit.py         # Latin <-> Cyrillic conversion for lyrics search
-│   ├── lastfm.py           # Last.fm now-playing / last-played track
+│   ├── nowplaying.py       # Now-playing / last-played track from ListenBrainz, Libre.fm, or Last.fm
 │   └── anki.py             # Anki deck (.apkg / TSV) export
 ├── routes/
 │   ├── main.py             # Index and health check endpoints
@@ -210,7 +212,7 @@ ollm/
 │   ├── translate.py        # SSE streaming translation & provider testing endpoints
 │   ├── tts.py              # Neural audio streaming endpoint
 │   ├── dictionary.py       # Word inspector dictionary endpoint
-│   ├── lyrics.py           # Lyrics lookup and Last.fm now-playing endpoints
+│   ├── lyrics.py           # Lyrics lookup and now-playing endpoints
 │   └── export.py           # HTML and Anki export endpoints
 ├── templates/
 │   └── index.html          # Web interface, workbench, tabs, and modals

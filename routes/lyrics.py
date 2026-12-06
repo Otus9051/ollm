@@ -4,7 +4,7 @@ Lyrics lookup route (LRCLIB).
 
 from flask import Blueprint, request, jsonify
 from services.lyrics_lookup import find_lyrics
-from services.lastfm import get_recent_track
+from services.nowplaying import get_recent_track
 from services.langdetect import detect_language
 
 lyrics_bp = Blueprint('lyrics', __name__)
@@ -24,5 +24,5 @@ def find_lyrics_endpoint():
 
 @lyrics_bp.route('/api/now-playing')
 def now_playing_endpoint():
-    """The track the configured Last.fm user is playing now, or played last."""
+    """The track being played now, or played last, on ListenBrainz, Libre.fm, or Last.fm."""
     return jsonify(get_recent_track())
