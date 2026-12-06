@@ -880,7 +880,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     headerTokenCount.textContent = '0 (cached)';
                     headerTokenCount.title = 'Served from the local translation cache — no tokens used.';
                   }
-                  showToast('Loaded from cache — no tokens used. Use Regenerate for a fresh translation.');
+                  showToast('Loaded from cache — no tokens used.', {
+                    label: '↻ Regenerate',
+                    onClick: () => startStreamingTranslation({ forceRefresh: true })
+                  });
                 } else {
                   if (reportedUsage) showRealTokenCount(reportedUsage);
                   else updateLiveTokenCount(Math.ceil(accumulatedText.length / 3.4));
@@ -1729,12 +1732,28 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  function showToast(message) {
+  let toastTimer = null;
+
+  // `action` adds a button inside the toast ({ label, onClick }); such a toast stays up longer.
+  function showToast(message, action = null) {
     toastMsg.textContent = message;
+    toastMsg.classList.toggle('has-action', Boolean(action));
+    if (action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action';
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => {
+        toastMsg.classList.remove('show');
+        action.onClick();
+      });
+      toastMsg.appendChild(btn);
+    }
     toastMsg.classList.add('show');
-    setTimeout(() => {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
       toastMsg.classList.remove('show');
-    }, 3200);
+    }, action ? 8000 : 3200);
   }
 
   async function fetchDynamicModels() {

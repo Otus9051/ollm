@@ -1739,3 +1739,33 @@ button.word-pair {
     padding-top: 0.7rem;
   }
 }
+
+/* Regenerate: shown only for a cached result, so it should stand out from the export buttons */
+.btn-regenerate {
+  color: var(--accent-warm);
+  border-color: var(--accent-warm);
+  background: rgba(var(--accent-warm-rgb), 0.12);
+}
+
+/* A toast with a button in it */
+.toast-msg.has-action.show {
+  pointer-events: auto;
+}
+.toast-msg.has-action {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+.toast-action {
+  font: inherit;
+  color: var(--accent-warm);
+  background: rgba(var(--accent-warm-rgb), 0.12);
+  border: 1px solid var(--accent-warm);
+  border-radius: 4px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.toast-action:hover {
+  background: rgba(var(--accent-warm-rgb), 0.25);
+}
