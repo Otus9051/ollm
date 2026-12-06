@@ -168,3 +168,19 @@ def test_stanza_lines_carry_romanization_from_model_or_local_tool():
     assert [l['rom'] for l in build_stanza({'rom': ['only one'], 'tr': ['x', 'y']}, stanza, plan)['lines']] == ['', '']
     local = build_stanza({'rom': ['ignored', 'ignored'], 'tr': ['x', 'y']}, stanza, plan, romanizer=lambda text, tokens: text.upper())
     assert [l['rom'] for l in local['lines']] == ['A B', 'C D']
+
+
+def test_translations_with_leftover_original_script_are_found_and_fixed():
+    from services.lyrics import find_untranslated, apply_translation_fixes, has_source_script
+    assert has_source_script('Heaven叮嘱 me') and has_source_script('my душа') and not has_source_script("Señor, it's naïve — déjà vu")
+
+    plan = prepare_lyrics("老天叮嘱这辈子我善不丢\n第二行")
+    parsed = {'lines': [{'i': 1, 'tr': 'Heaven叮嘱 me never to lose my goodness'}, {'i': 2, 'tr': 'The second line'}]}
+    assert find_untranslated(parsed, plan) == [('L1', '老天叮嘱这辈子我善不丢', 'Heaven叮嘱 me never to lose my goodness')]
+    assert apply_translation_fixes(parsed, {'L1': 'Heaven urged me never to lose my goodness', 'L2': 'still 中文'}) == 1
+    assert parsed['lines'][0]['tr'].startswith('Heaven urged') and parsed['lines'][1]['tr'] == 'The second line'
+
+    stanza = {'stanzas': [{'s': 1, 'tr': ['Heaven叮嘱 me', 'fine'], 'meaning': 'm'}]}
+    assert find_untranslated(stanza, plan, stanza_mode=True) == [('S1.0', '老天叮嘱这辈子我善不丢', 'Heaven叮嘱 me')]
+    assert apply_translation_fixes(stanza, {'S1.0': 'Heaven urged me'}, stanza_mode=True) == 1
+    assert stanza['stanzas'][0]['tr'] == ['Heaven urged me', 'fine']

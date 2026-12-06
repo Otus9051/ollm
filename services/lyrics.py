@@ -579,3 +579,74 @@ def rehydrate_stanzas(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
     parsed['_missingLines'] = sum(len(plan.stanzas[i].items) for i, n in enumerate(numbers) if n in missing)
     parsed['_glossMismatches'] = 0
     return parsed
+
+
+# --------------------------------------------------------------------------
+# Translations with words left in the original script ("Heaven叮嘱 me ...")
+# --------------------------------------------------------------------------
+# Scripts no English translation should contain: CJK, kana, Hangul, Cyrillic, Arabic, Hebrew, Greek, Thai, Devanagari.
+_SOURCE_SCRIPT = re.compile(
+    '[\u0370-\u03ff\u0400-\u052f\u0590-\u06ff\u0900-\u097f\u0e00-\u0e7f'
+    '\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]'
+)
+
+
+def has_source_script(text) -> bool:
+    return bool(_SOURCE_SCRIPT.search(str(text or '')))
+
+
+def find_untranslated(parsed: dict, plan: LyricPlan, stanza_mode: bool = False) -> list:
+    """
+    Translations that still contain non-Latin script, as (key, original_line, faulty_translation).
+    Keys are "L<line id>" in line mode and "S<stanza>.<line index>" in stanza mode.
+    """
+    found = []
+    if stanza_mode:
+        for number, entry in _stanza_entries(parsed).items():
+            translation = entry.get('tr')
+            if not isinstance(translation, list) or not 1 <= number <= len(plan.stanzas):
+                continue
+            items = plan.stanzas[number - 1].items
+            if len(translation) != len(items):
+                continue
+            for idx, text in enumerate(translation):
+                if has_source_script(text):
+                    found.append((f'S{number}.{idx}', items[idx][1], str(text)))
+        return found
+
+    texts = {line_id: text for stanza in plan.stanzas for line_id, text, _r in stanza.items}
+    for line_id, entry in _line_entries(parsed).items():
+        translation = entry.get('tr') or entry.get('translation')
+        if line_id in texts and has_source_script(translation):
+            found.append((f'L{line_id}', texts[line_id], str(translation)))
+    return found
+
+
+def apply_translation_fixes(parsed: dict, fixes: dict, stanza_mode: bool = False) -> int:
+    """
+    Replaces faulty translations with their rewritten versions (fixes maps key -> text).
+    A rewrite that still contains original script is ignored. Returns how many were applied.
+    """
+    applied = 0
+    stanzas = _stanza_entries(parsed) if stanza_mode else {}
+    lines = {} if stanza_mode else _line_entries(parsed)
+    for key, text in fixes.items():
+        text = str(text or '').strip()
+        if not text or has_source_script(text):
+            continue
+        match = re.fullmatch(r'S(\d+)\.(\d+)', str(key)) if stanza_mode else re.fullmatch(r'L(\d+)', str(key))
+        if not match:
+            continue
+        if stanza_mode:
+            entry = stanzas.get(int(match.group(1)))
+            idx = int(match.group(2))
+            if entry and isinstance(entry.get('tr'), list) and idx < len(entry['tr']):
+                entry['tr'][idx] = text
+                applied += 1
+        else:
+            entry = lines.get(int(match.group(1)))
+            if entry is not None:
+                entry['tr'] = text
+                entry.pop('translation', None)
+                applied += 1
+    return applied

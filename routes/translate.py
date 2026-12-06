@@ -15,10 +15,11 @@ from services.lyrics import (
     prepare_lyrics, format_lyrics_for_prompt, rehydrate, build_line, build_skeleton,
     find_gloss_mismatches, apply_gloss_repair, count_missing_lines, LineStreamParser,
     extract_stream_meta, clean_summary, clean_themes,
-    stanza_numbers, format_stanzas_for_prompt, build_stanza, rehydrate_stanzas, count_missing_stanzas
+    stanza_numbers, format_stanzas_for_prompt, build_stanza, rehydrate_stanzas, count_missing_stanzas,
+    find_untranslated, apply_translation_fixes
 )
 from services.prompts import (
-    build_lean_prompt, build_stanza_prompt, build_repair_prompt,
+    build_lean_prompt, build_stanza_prompt, build_repair_prompt, build_translation_fix_prompt,
     build_response_schema, build_stanza_schema, PROMPT_VERSION
 )
 from services.cache import make_cache_key, cache_get, cache_put
@@ -353,6 +354,30 @@ def translate_stream():
                         apply_gloss_repair(parsed, plan, repair_and_parse_json(repair_text))
                     except Exception as repair_err:
                         print(f"! Gloss repair failed: {repair_err}")
+
+            # A translation with words left in the original script ("Heaven叮嘱 me ...")
+            # gets one small follow-up request to be rewritten fully in English.
+            untranslated = find_untranslated(parsed, plan, stanza_mode)
+            if untranslated:
+                yield _sse({'type': 'status', 'message': f'Fixing {len(untranslated)} translation(s) that left words untranslated...'})
+                fix_stream, _err = open_stream(build_translation_fix_prompt(untranslated, language))
+                fix_text = ""
+                for event in fix_stream or []:
+                    if event.get('type') == 'done':
+                        fix_text = event.get('full_text', '')
+                    elif event.get('type') == 'usage':
+                        usage = usage or {}
+                        for key, value in event.items():
+                            if key != 'type':
+                                usage[key] = usage.get(key, 0) + value
+                        yield _sse(dict(usage, type='usage'))
+                if fix_text:
+                    try:
+                        fixes = repair_and_parse_json(fix_text).get('fixes')
+                        fix_map = {str(f.get('k')): f.get('tr') for f in fixes if isinstance(f, dict)} if isinstance(fixes, list) else {}
+                        apply_translation_fixes(parsed, fix_map, stanza_mode)
+                    except Exception as fix_err:
+                        print(f"! Translation fix failed: {fix_err}")
 
             if stanza_mode:
                 parsed = rehydrate_stanzas(parsed, plan, romanizer=romanizer)

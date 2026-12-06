@@ -30,7 +30,7 @@ def get_locale_section_examples(language: str) -> str:
 
 
 # Bump when the prompt, output format, or local enrichment changes so cached results are invalidated.
-PROMPT_VERSION = 9
+PROMPT_VERSION = 10
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '
@@ -117,7 +117,7 @@ def build_lean_prompt(
         rules.append('"rom": Latin-script pronunciation guide for the whole line: Romaji for Japanese, Pinyin with tone marks for Chinese, Revised Romanization for Korean, and for other languages a transliteration with the stressed vowel of each word marked by an acute accent (e.g. "Nebésny paraplán").')
     rules += [
         words_rule,
-        '"tr": natural, fluent, poetic English translation of the line.',
+        '"tr": natural, fluent, poetic English translation of the line, written entirely in English: never leave a word in the original script inside it.',
         '"note": include ONLY for a real idiom, double meaning, or metaphor worth explaining; otherwise omit the key.',
         f'"sections": exactly {stanza_count or "one"} entr{"y" if stanza_count == 1 else "ies"}, one per "## N" stanza in order, including stanzas that repeat earlier ones. Keep a given [label] verbatim; for a stanza without one, infer a label in {language_name}, in square brackets (e.g. {section_examples}).',
     ]
@@ -216,7 +216,7 @@ def build_stanza_prompt(
     if rom_from_model:
         rules.append('"rom": a Latin-script pronunciation guide, as an array with exactly one string per line of the stanza, in order: Romaji for Japanese, Pinyin with tone marks for Chinese, Revised Romanization for Korean, and for other languages a transliteration with the stressed vowel of each word marked by an acute accent (e.g. "Nebésny paraplán").')
     rules += [
-        '"tr": the stanza translated as one coherent passage of natural, poetic English, not line by line in isolation: carry sentences, pronouns, and images across line breaks as a translator of poetry would. Return it as an array with exactly one string per line of the stanza, in order.',
+        '"tr": the stanza translated as one coherent passage of natural, poetic English, not line by line in isolation: carry sentences, pronouns, and images across line breaks as a translator of poetry would. Return it as an array with exactly one string per line of the stanza, in order. Write it entirely in English: never leave a word in the original script inside it.',
         '"meaning": 2 to 4 sentences explaining the stanza: what is being said beneath the surface, how its imagery and tone work, and what it adds to the song. Unpack idioms, wordplay, and cultural or historical references a learner would miss.',
         '"notes": 0 to 3 entries for specific phrases that carry an idiom, double meaning, allusion, or untranslatable nuance: the phrase in the original language and a one-sentence explanation. Use an empty array when there are none.',
         '"vocabulary": 8 to 12 of the less common, most useful content words in the lyrics: the word exactly as written in the song, its dictionary form, and its English meaning in this context.',
@@ -351,6 +351,26 @@ OUTPUT FORMAT
 RULES
 1. One entry per line ID.
 2. "g": one entry for every word listed after "⇒", in the same order, with the word copied exactly. Never merge or skip words; gloss a particle or function word by its role.{extra}
+"""
+
+
+def build_translation_fix_prompt(items: list, language: str) -> str:
+    """
+    Follow-up prompt for translations that came back with words left in the
+    original script. items is a list of (key, original_line, faulty_translation).
+    """
+    listing = '\n'.join(f'{key}| {original} => {faulty}' for key, original, faulty in items)
+    return f"""These English translations of {language} lyric lines still contain words left untranslated in the original script. Rewrite each one so it is entirely in English, keeping the rest of its wording and tone. Output a single minified JSON object, nothing else.
+
+Each row is "KEY| original line => faulty translation".
+{listing}
+
+OUTPUT FORMAT
+{{"fixes": [{{"k": "KEY", "tr": "string"}}]}}
+
+RULES
+1. One entry per KEY, with the key copied exactly.
+2. "tr" must contain no {language} script at all. Translate the leftover word; romanize it only if it is a proper name.
 """
 
 
