@@ -30,7 +30,7 @@ def get_locale_section_examples(language: str) -> str:
 
 
 # Bump when the prompt, output format, or local enrichment changes so cached results are invalidated.
-PROMPT_VERSION = 8
+PROMPT_VERSION = 9
 
 SYSTEM_PROMPT = (
     'You are a pure JSON API backend for lyric translation and linguistics. '
@@ -171,6 +171,7 @@ def build_stanza_prompt(
     research_dossier: str = "",
     enable_cultural_context: bool = True,
     grammar_notes: bool = True,
+    rom_from_model: bool = True,
     stanza_count: int = 0
 ) -> str:
     """
@@ -205,12 +206,16 @@ def build_stanza_prompt(
         ]
     schema_lines += [
         '  "sections": [{"label": "string", "type": "verse|chorus|prechorus|bridge|intro|outro"}],',
-        '  "stanzas": [{"s": 1, "tr": ["string"], "meaning": "string", "notes": [{"phrase": "string", "explanation": "string"}]}],',
+        '  "stanzas": [{"s": 1, ' + ('"rom": ["string"], ' if rom_from_model else '') + '"tr": ["string"], "meaning": "string", "notes": [{"phrase": "string", "explanation": "string"}]}],',
         '  "vocabulary": [["word", "lemma", "English meaning"]]',
     ]
     rules += [
         f'"sections": exactly {stanza_count or "one"} entr{"y" if stanza_count == 1 else "ies"}, one per "## N" stanza in order, including repeats. Keep a given [label] verbatim; for a stanza without one, infer a label in {language_name}, in square brackets (e.g. {section_examples}).',
         '"stanzas": one entry per stanza whose lines are shown, with "s" set to its number. Skip stanzas marked "(repeats stanza N)".',
+    ]
+    if rom_from_model:
+        rules.append('"rom": a Latin-script pronunciation guide, as an array with exactly one string per line of the stanza, in order: Romaji for Japanese, Pinyin with tone marks for Chinese, Revised Romanization for Korean, and for other languages a transliteration with the stressed vowel of each word marked by an acute accent (e.g. "Nebésny paraplán").')
+    rules += [
         '"tr": the stanza translated as one coherent passage of natural, poetic English, not line by line in isolation: carry sentences, pronouns, and images across line breaks as a translator of poetry would. Return it as an array with exactly one string per line of the stanza, in order.',
         '"meaning": 2 to 4 sentences explaining the stanza: what is being said beneath the surface, how its imagery and tone work, and what it adds to the song. Unpack idioms, wordplay, and cultural or historical references a learner would miss.',
         '"notes": 0 to 3 entries for specific phrases that carry an idiom, double meaning, allusion, or untranslatable nuance: the phrase in the original language and a one-sentence explanation. Use an empty array when there are none.',
@@ -258,7 +263,8 @@ RULES
 def build_stanza_schema(
     enable_cultural_context: bool = True,
     grammar_notes: bool = True,
-    detect_language: bool = False
+    detect_language: bool = False,
+    rom_from_model: bool = True
 ) -> dict:
     """Gemini responseSchema matching build_stanza_prompt's output format."""
     string = {"type": "STRING"}
@@ -298,6 +304,11 @@ def build_stanza_schema(
         },
         "vocabulary": {"type": "ARRAY", "items": string_list}
     }
+    if rom_from_model:
+        stanza_item = properties["stanzas"]["items"]
+        stanza_item["properties"]["rom"] = string_list
+        stanza_item["required"] = ["s", "rom", "tr", "meaning", "notes"]
+        stanza_item["propertyOrdering"] = ["s", "rom", "tr", "meaning", "notes"]
     ordering = ["songTitle", "artist", "sections", "stanzas", "vocabulary"]
     if enable_cultural_context:
         properties["summary"] = string

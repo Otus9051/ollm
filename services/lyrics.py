@@ -501,11 +501,16 @@ def count_missing_stanzas(parsed: dict, plan: LyricPlan) -> int:
     return sum(1 for number in set(stanza_numbers(plan)) if number not in returned)
 
 
-def build_stanza(entry: dict, stanza: Stanza) -> dict:
+def build_stanza(entry: dict, stanza: Stanza, plan: LyricPlan = None, romanizer=None) -> dict:
     """
     One stanza's display data from the model's entry: its lines with the
     translation split across them, the explanation of the stanza, and phrase notes.
+    Each line's romanization comes from romanizer(text, tokens) when one is given,
+    otherwise from the model's "rom" list.
     """
+    model_rom = entry.get('rom')
+    if not isinstance(model_rom, list) or len(model_rom) != len(stanza.items):
+        model_rom = None
     translation = entry.get('tr')
     if isinstance(translation, str):
         translation = [part.strip() for part in translation.split('\n') if part.strip()]
@@ -515,9 +520,13 @@ def build_stanza(entry: dict, stanza: Stanza) -> dict:
 
     aligned = len(translation) == len(stanza.items)
     lines = []
-    for idx, (_line_id, text, repeat) in enumerate(stanza.items):
+    for idx, (line_id, text, repeat) in enumerate(stanza.items):
+        if romanizer:
+            rom = romanizer(text, (plan.tokens.get(line_id) if plan else None) or [])
+        else:
+            rom = str(model_rom[idx] or '').strip() if model_rom else ''
         lines.append({
-            'ru': text, 'rom': '', 'wfw': [], 'note': '',
+            'ru': text, 'rom': rom, 'wfw': [], 'note': '',
             'translation': translation[idx] if aligned else '',
             'repeatCount': repeat
         })
@@ -537,7 +546,7 @@ def build_stanza(entry: dict, stanza: Stanza) -> dict:
     }
 
 
-def rehydrate_stanzas(parsed: dict, plan: LyricPlan) -> dict:
+def rehydrate_stanzas(parsed: dict, plan: LyricPlan, romanizer=None) -> dict:
     """Stanza-mode counterpart of rehydrate(): rebuilds every section from the per-stanza entries."""
     entries = _stanza_entries(parsed)
     model_sections = parsed.get('sections') if isinstance(parsed.get('sections'), list) else []
@@ -557,7 +566,7 @@ def rehydrate_stanzas(parsed: dict, plan: LyricPlan) -> dict:
         if entry is None:
             missing.add(number)
             entry = {}
-        section = build_stanza(entry, stanza)
+        section = build_stanza(entry, stanza, plan, romanizer)
         is_chorus = sec_type == 'chorus'
         for line in section['lines']:
             line['isChorus'] = is_chorus

@@ -73,7 +73,9 @@ def translate_stream():
     stanza_mode = str(req_data.get('mode') or '').strip().lower() == 'stanza'
 
     profile = get_profile(language)
-    tokenizer = (lambda text: tokenize_line(text, language)) if (profile.tokens_local and not stanza_mode) else None
+    # (Stanza mode still splits words when the pronunciation line is built locally from them.)
+    needs_tokens = profile.tokens_local and (not stanza_mode or profile.romanization == 'local')
+    tokenizer = (lambda text: tokenize_line(text, language)) if needs_tokens else None
     romanizer = None
     if profile.romanization == 'local':
         romanizer = lambda text, tokens: romanize_line(text, tokens, language)
@@ -131,7 +133,8 @@ def translate_stream():
     def response_schema():
         if stanza_mode:
             return build_stanza_schema(enable_cultural_context=enable_context, grammar_notes=not analyzer,
-                                       detect_language=detect_language)
+                                       detect_language=detect_language,
+                                       rom_from_model=profile.romanization == 'model')
         return build_response_schema(detect_language=detect_language, **prompt_flags)
 
     def generate_events():
@@ -172,6 +175,7 @@ def translate_stream():
                 research_dossier=research_dossier,
                 enable_cultural_context=enable_context,
                 grammar_notes=not analyzer,
+                rom_from_model=profile.romanization == 'model',
                 stanza_count=len(plan.stanzas)
             )
         else:
@@ -266,7 +270,7 @@ def translate_stream():
                                 'type': 'stanza',
                                 # every position in the song where this stanza is sung
                                 'indexes': [i for i, n in enumerate(stanza_nums) if n == number],
-                                'section': build_stanza(entry, plan.stanzas[number - 1])
+                                'section': build_stanza(entry, plan.stanzas[number - 1], plan, romanizer)
                             })
                             continue
                         try:
@@ -351,7 +355,7 @@ def translate_stream():
                         print(f"! Gloss repair failed: {repair_err}")
 
             if stanza_mode:
-                parsed = rehydrate_stanzas(parsed, plan)
+                parsed = rehydrate_stanzas(parsed, plan, romanizer=romanizer)
             else:
                 parsed = rehydrate(parsed, plan, romanizer=romanizer)
             parsed['_linesSaved'] = lines_saved

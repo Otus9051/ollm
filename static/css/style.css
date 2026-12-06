@@ -1641,7 +1641,11 @@ button.word-pair {
 .stanza-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.2rem 2rem;
+  gap: 0.55rem 0;
+  align-items: start;
+}
+.stanza-original {
+  padding-right: 2rem;
 }
 .stanza-line {
   display: flex;
@@ -1655,11 +1659,16 @@ button.word-pair {
   font-size: 1.12rem;
   color: var(--accent-warm);
 }
+.stanza-original .rom {
+  margin-top: 0.05rem;
+}
 .stanza-translation {
   color: var(--text-bright);
   font-size: 1.05rem;
+  line-height: 1.45;
   border-left: 1px solid var(--border-subtle);
-  padding-left: 2rem;
+  padding: 0.4rem 0 0.4rem 2rem;
+  align-self: stretch;
 }
 .stanza-translation.as-passage {
   white-space: pre-line;
@@ -1694,7 +1703,7 @@ button.word-pair {
 .stanza-card.pending .stanza-original .ru {
   opacity: 0.55;
 }
-.stanza-card.pending .stanza-translation::after {
+.stanza-card.pending .stanza-original:first-child + .stanza-translation::after {
   content: 'translating…';
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -1702,20 +1711,31 @@ button.word-pair {
   animation: pending-pulse 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .stanza-card.pending .stanza-translation::after { animation: none; }
+  .stanza-card.pending .stanza-original:first-child + .stanza-translation::after { animation: none; }
 }
 @media (max-width: 680px) {
   .stanza-card {
     padding: 1rem;
   }
+  /* One column: the whole original stanza first, then its translation */
   .stanza-columns {
     grid-template-columns: 1fr;
   }
+  .stanza-original {
+    padding-right: 0;
+  }
   .stanza-translation {
+    order: 1;
     border-left: none;
+    padding: 0.15rem 0;
+  }
+  .stanza-translation.as-passage {
+    grid-column: 1 !important;
+    grid-row: auto !important;
+  }
+  .stanza-original:first-child + .stanza-translation {
     border-top: 1px solid var(--border-subtle);
-    padding-left: 0;
-    padding-top: 0.6rem;
-    margin-top: 0.6rem;
+    margin-top: 0.5rem;
+    padding-top: 0.7rem;
   }
 }

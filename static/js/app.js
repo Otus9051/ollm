@@ -1079,16 +1079,18 @@ document.addEventListener('DOMContentLoaded', () => {
     card.className = section.isChorus ? 'stanza-card chorus-line' : 'stanza-card';
     if (pending) card.classList.add('pending');
 
+    // One grid row per line: original (with its romanization underneath) on the
+    // left, that line of the translation on the right, so the two stay level.
     const columns = document.createElement('div');
     columns.className = 'stanza-columns';
+    const lines = section.lines || [];
+    const hasLineTranslations = lines.some(line => line.translation);
 
-    const original = document.createElement('div');
-    original.className = 'stanza-original';
-    const translated = document.createElement('div');
-    translated.className = 'stanza-translation';
-
-    (section.lines || []).forEach(line => {
+    lines.forEach(line => {
       const origText = line.ru || '';
+      const cell = document.createElement('div');
+      cell.className = 'stanza-original';
+
       const row = document.createElement('div');
       row.className = 'stanza-line';
 
@@ -1113,24 +1115,34 @@ document.addEventListener('DOMContentLoaded', () => {
 
       row.appendChild(text);
       row.appendChild(audioBtn);
-      original.appendChild(row);
+      cell.appendChild(row);
 
-      if (line.translation) {
+      if (line.rom) {
+        const rom = document.createElement('div');
+        rom.className = 'rom';
+        rom.textContent = line.rom;
+        cell.appendChild(rom);
+      }
+      columns.appendChild(cell);
+
+      if (hasLineTranslations || pending) {
         const tr = document.createElement('div');
-        tr.className = 'stanza-line translation-line';
-        tr.textContent = line.translation;
-        translated.appendChild(tr);
+        tr.className = 'stanza-translation';
+        tr.textContent = line.translation || '';
+        columns.appendChild(tr);
       }
     });
 
-    // A translation the model did not split into lines is shown as one passage.
-    if (!translated.childElementCount && section.stanzaTranslation) {
-      translated.classList.add('as-passage');
-      translated.textContent = section.stanzaTranslation;
+    // A translation the model did not split into lines is shown as one passage beside the whole stanza.
+    if (!hasLineTranslations && !pending && section.stanzaTranslation) {
+      const passage = document.createElement('div');
+      passage.className = 'stanza-translation as-passage';
+      passage.style.gridRow = `1 / span ${Math.max(lines.length, 1)}`;
+      passage.style.gridColumn = '2';
+      passage.textContent = section.stanzaTranslation;
+      columns.appendChild(passage);
     }
 
-    columns.appendChild(original);
-    columns.appendChild(translated);
     card.appendChild(columns);
 
     if (section.stanzaMeaning) {
@@ -1506,6 +1518,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (data.mode === 'stanza') {
         (sec.lines || []).forEach(line => {
           md += `**${line.ru || ''}**${line.repeatCount > 1 ? ` (x${line.repeatCount})` : ''}  \n`;
+          if (line.rom) md += `*${line.rom}*  \n`;
         });
         md += `\n`;
         const passage = (sec.lines || []).map(l => l.translation).filter(Boolean).join('  \n') || sec.stanzaTranslation || '';

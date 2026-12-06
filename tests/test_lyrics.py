@@ -156,3 +156,15 @@ def test_stanza_mode_translates_each_distinct_stanza_once():
     assert chorus['stanzaTranslation'].startswith('A chorus') and all(not l['translation'] for l in chorus['lines'])
     assert chorus_again['stanzaMeaning'] == 'refrain' and chorus_again['lines'][0]['repeatCount'] == 2
     assert out['_missingLines'] == 1 and bridge['stanzaMeaning'] == ''
+
+
+def test_stanza_lines_carry_romanization_from_model_or_local_tool():
+    from services.lyrics import build_stanza
+    plan = prepare_lyrics("a b\nc d")
+    stanza = plan.stanzas[0]
+    from_model = build_stanza({'s': 1, 'rom': ['A B', 'C D'], 'tr': ['x', 'y'], 'meaning': 'm'}, stanza, plan)
+    assert [l['rom'] for l in from_model['lines']] == ['A B', 'C D']
+    # a romanization list of the wrong length is dropped rather than misaligned
+    assert [l['rom'] for l in build_stanza({'rom': ['only one'], 'tr': ['x', 'y']}, stanza, plan)['lines']] == ['', '']
+    local = build_stanza({'rom': ['ignored', 'ignored'], 'tr': ['x', 'y']}, stanza, plan, romanizer=lambda text, tokens: text.upper())
+    assert [l['rom'] for l in local['lines']] == ['A B', 'C D']
